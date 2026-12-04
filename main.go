@@ -1,0 +1,40 @@
+// Command recallmem gives coding agents a memory of the project. It summarizes
+// finished sessions into engram and injects the summaries at session start.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+)
+
+const usage = `usage:
+  recallmem summarize --agent claude|codex   (hook: SessionEnd; reads hook JSON on stdin)
+  recallmem inject    --agent claude|codex   (hook: SessionStart; prints context to stdout)
+  recallmem summarize-run ...                 (internal: run detached by summarize)
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Recursion guard: a summarizer session that runs recallmem hooks must not run them again.
+	if os.Getenv("RECALLMEM_INNER") == "1" {
+		return 0
+	}
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "summarize":
+		return cmdSummarize(args[1:], stdin, stderr)
+	case "summarize-run":
+		return cmdSummarizeRun(args[1:], stderr)
+	case "inject":
+		return cmdInject(args[1:], stdin, stdout, stderr)
+	}
+	fmt.Fprint(stderr, usage)
+	return 2
+}

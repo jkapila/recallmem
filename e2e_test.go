@@ -1,0 +1,219 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// fakeServers stands in for the LLM and for engram. It records what it receives.
+type fakeServers struct {
+	mu           sync.Mutex
+	llmCalls     int
+	llmBody      string
+	llmAuth      string
+	observations []map[string]any
+	sessions     []map[string]any
+	projectCwd   string
+}
+
+func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Server) {
+	t.Helper()
+	fs := &fakeServers{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		fs.mu.Lock()
+		fs.llmCalls++
+		fs.llmBody = string(b)
+		fs.llmAuth = r.Header.Get("Authorization")
+		fs.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": summary}}},
+		})
+	})
+	mux.HandleFunc("/project/current", func(w http.ResponseWriter, r *http.Request) {
+		fs.mu.Lock()
+		fs.projectCwd = r.URL.Query().Get("cwd")
+		fs.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"project": "demo", "project_source": "config"})
+	})
+	mux.HandleFunc("/sessions", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		fs.mu.Lock()
+		fs.sessions = append(fs.sessions, body)
+		fs.mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"id":"ok","status":"created"}`)
+	})
+	mux.HandleFunc("/observations", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		fs.mu.Lock()
+		fs.observations = append(fs.observations, body)
+		fs.mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"id":1}`)
+	})
+	mux.HandleFunc("/context", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("project") != "demo" || r.URL.Query().Get("compact") != "1" {
+			http.Error(w, `{"error":"bad query"}`, http.StatusBadRequest)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"context": "## Memory from Previous Sessions\n- summary one"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return fs, srv
+}
+
+// isolateEnv points HOME, XDG dirs, config and engram at temp locations.
+func isolateEnv(t *testing.T, llmURL, engramURL string) (statePath string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("RECALLMEM_INNER", "")
+	t.Setenv("ENGRAM_URL", engramURL)
+	cfgPath := filepath.Join(dir, "config", "recallmem", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "[llm]\nbase_url = \"" + llmURL + "/v1\"\nmodel = \"test-model\"\napi_key_env = \"RECALLMEM_TEST_KEY\"\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RECALLMEM_TEST_KEY", "secret-key")
+	return filepath.Join(dir, "state", "recallmem", "done.json")
+}
+
+func TestSummarizeRunEndToEnd(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+	isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	args := []string{"summarize-run", "--agent", "claude", "--session", "s-claude-1",
+		"--cwd", "/work/demo", "--transcript", "testdata/claude-session.jsonl"}
+	if code := run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("summarize-run = %d, stderr=%s", code, errOut.String())
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.llmCalls != 1 {
+		t.Fatalf("llm calls = %d, want 1", fake.llmCalls)
+	}
+	if fake.llmAuth != "Bearer secret-key" {
+		t.Errorf("llm auth = %q", fake.llmAuth)
+	}
+	if !strings.Contains(fake.llmBody, "USER: Add a retry to the upload client.") {
+		t.Errorf("llm request lacks the user prompt: %s", fake.llmBody)
+	}
+	if strings.Contains(fake.llmBody, "private reasoning") || strings.Contains(fake.llmBody, "package upload") {
+		t.Errorf("llm request leaked thinking or tool results")
+	}
+	if fake.projectCwd != "/work/demo" {
+		t.Errorf("project asked for cwd %q", fake.projectCwd)
+	}
+	if len(fake.sessions) != 1 || fake.sessions[0]["id"] != "s-claude-1" || fake.sessions[0]["project"] != "demo" {
+		t.Errorf("session registration = %v", fake.sessions)
+	}
+	if len(fake.observations) != 1 {
+		t.Fatalf("observations = %d, want 1", len(fake.observations))
+	}
+	obs := fake.observations[0]
+	if obs["topic_key"] != "recallmem/session/s-claude-1" || obs["project"] != "demo" ||
+		obs["content"] != "## Goal\nAdd retry." || obs["session_id"] != "s-claude-1" {
+		t.Errorf("observation = %v", obs)
+	}
+}
+
+func TestSummarizeRunSkipsDoneSession(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nx")
+	statePath := isolateEnv(t, srv.URL, srv.URL)
+	args := []string{"summarize-run", "--agent", "codex", "--session", "s-codex-1",
+		"--cwd", "/work/demo", "--transcript", "testdata/codex-rollout.jsonl"}
+
+	var out, errOut bytes.Buffer
+	if code := run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("first run = %d, stderr=%s", code, errOut.String())
+	}
+	if code := run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("second run = %d, stderr=%s", code, errOut.String())
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.llmCalls != 1 || len(fake.observations) != 1 {
+		t.Fatalf("llm calls = %d, observations = %d; a done session must not be summarized twice", fake.llmCalls, len(fake.observations))
+	}
+	state, err := loadState(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := state["s-codex-1"]; !ok {
+		t.Fatalf("state file lacks the session: %v", state)
+	}
+}
+
+func TestSummarizeRunKeepsSessionWhenEngramIsDown(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nx")
+	statePath := isolateEnv(t, srv.URL, closedURL(t))
+	args := []string{"summarize-run", "--agent", "claude", "--session", "s-claude-1",
+		"--cwd", "/work/demo", "--transcript", "testdata/claude-session.jsonl"}
+	var out, errOut bytes.Buffer
+	if code := run(args, strings.NewReader(""), &out, &errOut); code == 0 {
+		t.Fatal("want nonzero exit when engram is down")
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Fatalf("session must not be marked done when the save failed (stat err %v)", err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.observations) != 0 {
+		t.Fatal("nothing should be saved")
+	}
+}
+
+func TestInjectEndToEnd(t *testing.T) {
+	_, srv := newFakeServers(t, "")
+	isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(`{"session_id":"s-claude-1","cwd":"/work/demo"}`)
+	if code := run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
+		t.Fatalf("inject = %d, stderr=%s", code, errOut.String())
+	}
+	if out.String() != "## Memory from Previous Sessions\n- summary one" {
+		t.Fatalf("stdout = %q", out.String())
+	}
+}
+
+func TestInjectSilentWhenEngramIsDown(t *testing.T) {
+	isolateEnv(t, closedURL(t), closedURL(t))
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(`{"session_id":"s-claude-1","cwd":"/work/demo"}`)
+	if code := run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
+		t.Fatalf("inject with engram down = %d, want 0", code)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("stdout = %q, want nothing", out.String())
+	}
+}
+
+// closedURL returns a local URL with nothing listening, so connects fail fast.
+func closedURL(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	u := srv.URL
+	srv.Close()
+	return u
+}
