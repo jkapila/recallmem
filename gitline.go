@@ -12,9 +12,10 @@ import (
 // outside a hooked session never reach the brief. It is computed locally, never sent to the LLM.
 
 const (
-	repoBlockBytes   = 400         // cap on the whole block
-	repoSubjectChars = 60          // cap on each commit subject
-	repoGitTimeout   = time.Second // all git calls for one block share this deadline
+	repoBlockBytes    = 400             // cap on the whole block
+	repoSubjectChars  = 60              // cap on each commit subject
+	repoGitTimeout    = time.Second     // branch and log share this deadline
+	repoStatusTimeout = 3 * time.Second // status is slow on big repos (about 3 s on WSL /mnt/d); on timeout the count is left out
 )
 
 // repoNowLine returns the "## Repo now" block for cwd, or "" when cwd is not a git
@@ -37,10 +38,10 @@ func repoNowLine(cwd string) string {
 	if err != nil {
 		return ""
 	}
-	status, err := git("status", "--porcelain")
-	if err != nil {
-		return ""
-	}
+	sctx, scancel := context.WithTimeout(context.Background(), repoStatusTimeout)
+	defer scancel()
+	statusOut, statusErr := exec.CommandContext(sctx, "git", "-C", cwd, "status", "--porcelain").Output()
+	status := string(statusOut)
 	var commits []string
 	for _, line := range strings.Split(strings.TrimSpace(logOut), "\n") {
 		if line == "" {
@@ -59,8 +60,11 @@ func repoNowLine(cwd string) string {
 	if len(commits) > 0 {
 		last = strings.Join(commits, " | ")
 	}
-	block := fmt.Sprintf("## Repo now\nbranch %s; last commits: %s; %d uncommitted files\n",
-		strings.TrimSpace(branch), last, dirty)
+	block := fmt.Sprintf("## Repo now\nbranch %s; last commits: %s", strings.TrimSpace(branch), last)
+	if statusErr == nil {
+		block += fmt.Sprintf("; %d uncommitted files", dirty)
+	}
+	block += "\n"
 	if len(block) > repoBlockBytes {
 		block = truncateBytes(block, repoBlockBytes-1) + "\n"
 	}
