@@ -15,7 +15,10 @@ import (
 )
 
 const summaryPrompt = `You write a short handoff note about a coding-agent session for the next agent that works on the same project.
-Use exactly these headings, in this order, and nothing else:
+Use exactly these markdown headings, in this order, and nothing else: ## Goal, ## Investigated, ## Learned, ## Accomplished, ## Next steps, ## Relevant files.
+No title line, no word or byte counts.
+
+Sections:
 
 ## Goal
 One sentence: what was being built or fixed.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -58,6 +59,10 @@ func headingName(line string, set sectionSet) (string, bool) {
 	return canon, ok
 }
 
+// junkRe matches the count lines some models add at the end, such as
+// "**Word count:** 249", "**Byte count: 1499**" or "Word count: 249".
+var junkRe = regexp.MustCompile(`(?i)^\s*(\*\*[^*]+\*\*:?|\*\*[^*]+:\*\*|(word|byte) count:?)\s*\d+\**\s*$`)
+
 // normalizeSections rewrites a reply to the canonical "## Name" headings, in the
 // set's order. Text before the first known heading is dropped. Unknown headings
 // stay as plain text in the section above them. Optional sections with no text are
@@ -70,7 +75,7 @@ func normalizeSections(reply string, set sectionSet) (string, []string) {
 			cur = name
 			continue
 		}
-		if cur != "" {
+		if cur != "" && !junkRe.MatchString(line) {
 			bodies[cur] = append(bodies[cur], line)
 		}
 	}

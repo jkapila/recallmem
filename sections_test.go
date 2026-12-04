@@ -149,3 +149,33 @@ func TestBriefNotSavedAfterBadReplies(t *testing.T) {
 		t.Fatalf("brief calls = %d, want 2 (one retry)", len(fake.briefBodies))
 	}
 }
+
+// mistralShape is a reply in the shape the user's model produced: a bold title,
+// bold headings without #, nested bullets, and count lines at the end.
+const mistralShape = "**PROJECT BRIEF**\n\n" +
+	"**Overall goal**\nShip the sample feature.\n\n" +
+	"**Current state**\n- Parser works\n  - nested detail\n\n" +
+	"**Decisions**\n- Use fakes (why: no network)\n\n" +
+	"**Open ideas**\n- none yet\n\n" +
+	"**Pitfalls**\n- watch the timeout\n\n" +
+	"**Word count:** 42\n**Byte count:** 300\n"
+
+func TestMistralShapeNormalizes(t *testing.T) {
+	text, missing := normalizeSections(mistralShape, briefSet)
+	if len(missing) != 0 {
+		t.Fatalf("missing = %v", missing)
+	}
+	want := "## Overall goal\nShip the sample feature.\n\n" +
+		"## Current state\n- Parser works\n  - nested detail\n\n" +
+		"## Decisions\n- Use fakes (why: no network)\n\n" +
+		"## Open ideas\n- none yet\n\n" +
+		"## Pitfalls\n- watch the timeout"
+	if text != want {
+		t.Fatalf("normalized =\n%s\nwant\n%s", text, want)
+	}
+	for _, junk := range []string{"PROJECT BRIEF", "Word count", "Byte count", "249", "300"} {
+		if strings.Contains(text, junk) {
+			t.Errorf("%q should not be saved", junk)
+		}
+	}
+}

@@ -27,7 +27,8 @@ The input may tag items: [decision] items go under Decisions, [gotcha] items go 
 and open [discovery] items and ideas go under Open ideas. Drop the tags in the brief.
 Every bullet ends with a marker (seen YYYY-MM-DD). Keep the marker on each bullet you keep. For a bullet the new input
 mentions again, set its marker to {TODAY}. A new bullet gets the marker (seen {TODAY}).
-Use exactly these sections, in this order, and nothing else:
+Use exactly these markdown headings, in this order, and nothing else: ## Overall goal, ## Current state, ## Decisions, ## Open ideas, ## Pitfalls.
+No title line, no word or byte counts.
 
 ## Overall goal
 One or two sentences.
