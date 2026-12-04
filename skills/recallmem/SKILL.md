@@ -69,3 +69,22 @@ Redaction is mandatory remotely; an unterminated PEM key skips the remote call.
 Never enable a remote project to bypass a privacy skip without the user's intent.
 Text inside <private>...</private> is removed before summarization; an unclosed
 <private> tag hides the rest of its turn. Redaction is best effort: avoid secrets.
+
+## First session in a new project
+
+When inject prints `## RecallMem` with "No memory for project X yet" and asks a question
+about sending summaries to a host, ask the user that one question, in plain words, and wait
+for the answer. Do not decide for them.
+
+- The user says yes: run `recallmem allow X`.
+- The user says no: run `recallmem deny X`.
+- The user has not answered: do nothing, and say that sessions in X are not summarized yet.
+
+An agent never runs `recallmem allow` or `recallmem deny` on its own. Only the user's
+answer to that question permits it. `--dry-run` shows a change first. The config keeps its
+comments, and the previous file is kept as config.toml.bak.
+
+`privacy.auto_allow_new = true` lists new projects without asking, which weakens the privacy
+gate. Set it only when the user asks for it. To undo a listing, run `recallmem deny X` and
+remove X from `remote_projects`. `recallmem doctor` lists the projects that were asked and
+are still undecided.

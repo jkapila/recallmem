@@ -124,7 +124,7 @@ What we avoid:
 1. **Phase 1 (done).** Summarize and inject for Claude Code and Codex: engram writer, state files, project brief, fading,
    checkpoints, redaction and privacy, `init`, `doctor`, `brief`, `show`, and hooks for claude and codex.
 2. **Phase 2 (in progress).** Antigravity (session-start sweep over its conversation list, reading transcript.jsonl), omp and pi
-   (TypeScript extensions that call the binary), `retry`, and PostToolUse checkpoints.
+   (TypeScript extensions that call the binary), `retry`, PostToolUse checkpoints, and the first session in a new project: a block when engram has no memory, the allow and deny questions for a remote endpoint, `privacy.auto_allow_new`, and a starter brief from the repo docs.
 3. **Phase 3: viewer.** `recallmem view`, a read-only web page on 127.0.0.1 only, no auth, served by the binary (net/http and one
    embedded HTML file). Per project: brief, session summaries over time, recent memory, last-inject files, log, retry queue.
    Not built yet. A TUI is the alternative to judge once the viewer exists.

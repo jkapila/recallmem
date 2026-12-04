@@ -91,6 +91,7 @@ A warning goes to stderr when `inject.max_bytes` is smaller than `inject.brief_b
 | `fade.brief_keep` | `["Overall goal", "Decisions"]` | brief sections whose bullets never fade |
 | `privacy.remote_projects` | `[]` | projects allowed to send transcripts to a non-local `base_url` |
 | `privacy.redact` | `true` | mask secrets and PII before the LLM call; always on for a remote endpoint |
+| `privacy.auto_allow_new` | `false` | list a new project in `remote_projects` without asking; weakens the privacy gate (see [First session](#first-session-in-a-new-project)) |
 
 ## Privacy
 
@@ -117,6 +118,7 @@ Config (`[privacy]`):
 
 - `remote_projects`: the engram projects that may use a remote `base_url`. Empty (the default) means no project may.
 - `redact`: default `true`. It cannot be turned off for a remote endpoint.
+- `auto_allow_new`: default `false`. When `true`, a new project is listed in `remote_projects` on its first session, with no question.
 
 **Fail closed.** For a remote endpoint, a session is skipped (no LLM call, not marked done, so it can be summarized later) when:
 
@@ -200,7 +202,7 @@ Inject prints at most `inject.max_bytes` (default 6000) bytes, in this order:
 Over the cap, recent titles are dropped first. Summary and brief titles are never listed under Recent memory.
 A section that is cut ends with `(trimmed)` at the cut, so the agent can see that something is missing.
 
-If engram is down, or the project has nothing, inject prints nothing and exits 0.
+If engram is down, inject prints nothing and exits 0. A project with no memory gets the [first-session block](#first-session-in-a-new-project) instead.
 Every inject also writes exactly what it printed to `~/.local/state/recallmem/last-inject-<agent>.md`.
 
 To see what a session would get, run `recallmem show [--cwd DIR]` (default: the current directory). It
@@ -241,6 +243,29 @@ lacks a required section (Overall goal for the brief; Goal and Next steps for th
 skeleton. If the retry also fails, nothing is saved, and both raw replies go to `~/.local/state/recallmem/last-bad-reply-<brief|summary>.md`;
 the error names that file.
 
+## First session in a new project
+
+When engram has no memory for a project (no observations and no local brief), the first session gets a short
+`## RecallMem` block instead of nothing. What it says depends on the endpoint:
+
+- **Local `base_url`**: the session will be summarized locally.
+- **Remote, project already in `remote_projects`**: summaries go to the remote host, redacted.
+- **Remote, project not listed**: the agent asks you once whether to send redacted summaries of this project to that host. Answer with:
+  - `recallmem allow <project>` to list it in `privacy.remote_projects`. The config keeps its comments, the previous file goes to `config.toml.bak`, and `--dry-run` shows the change first.
+  - `recallmem deny <project>` to record the refusal in `~/.local/state/recallmem/projects.json`. RecallMem stops asking and prints nothing new for that project. The config is not changed.
+
+Until you decide, the question comes back at each session start, and the sessions are not summarized. `recallmem doctor`
+lists the projects that were asked and are still undecided.
+
+For an allowed project (local, or remote and listed), inject also starts a starter brief once, in the background. It reads
+`README.md`, `AGENTS.md` and `CLAUDE.md` at the git root (or the working directory without one), up to 8000 bytes in all,
+removes `<private>` spans, redacts the text like a summary, and saves it as the first project brief. Later summaries merge
+into it. A project with none of those files gets no starter brief.
+
+`privacy.auto_allow_new = true` skips the question and lists the new project at once. The block says so and how to undo it
+(`recallmem deny <project>`, and remove the name from `remote_projects`). This weakens the privacy gate, so use it only if
+every new project on this machine may send redacted summaries to that endpoint. A denied project is still skipped.
+
 ## Checkpoints
 
 A session that never ends cleanly still gets memory. The `PostToolUse` hook (after each tool call) and the `Stop` hook (after each turn) run `recallmem checkpoint --agent <a>`,
@@ -264,6 +289,9 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | `recallmem init [--agent claude\|codex ...] [--seed N] [--dry-run]` | Sets up the config (only if missing), the hooks for each agent, runs doctor with `--no-llm`, and with `--seed N` seeds this folder's brief. |
 | `recallmem checkpoint --agent claude\|codex\|antigravity\|omp\|pi` | PostToolUse and Stop hook. Reads hook JSON on stdin; returns at once, and starts a checkpoint detached when a threshold is reached. See [Checkpoints](#checkpoints). |
 | `recallmem retry [--project P] [--dry-run]` | Runs again, one at a time, each session whose last attempt failed and is not done, in the mode that failed. `--dry-run` lists them and makes no request. |
+| `recallmem allow <project> [--dry-run]` | Lists the project in `privacy.remote_projects` with a text edit that keeps the comments. Backs up `config.toml` to `config.toml.bak` first and refuses a multi-line list. Marks the project allowed. |
+| `recallmem deny <project> [--dry-run]` | Records the refusal in `projects.json`, so RecallMem stops asking. The config is not changed. |
+| `recallmem starter-run --project P --cwd DIR` | Internal: started detached by `inject` for a new allowed project. Builds the starter brief from the repo docs. |
 | `recallmem sweep --agent antigravity --cwd DIR` | Internal: started detached by `inject` for Antigravity. Summarizes the folder's finished conversations. |
 | `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints the last session and recent memory for the project, capped at 6000 bytes. Prints nothing if engram is down. |
 | `recallmem show [--cwd DIR]` | Prints what inject would print for a directory, then a budget line on stderr. For humans; writes nothing. |

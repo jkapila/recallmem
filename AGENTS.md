@@ -13,6 +13,7 @@ There is no second package requiring cmd/ or internal/.
 - Summarize: summarize.go reads sessions, applies privacy, and launches detached workers; detach_*.go handles platforms.
 - Inject: inject.go builds session-start context, implements show, and writes last-inject snapshots.
 - Brief: brief.go merges and seeds project briefs; fade.go ages memory; sections.go validates reply headings.
+- First session: firstrun.go writes the new-project block and projects.json; starter.go builds the brief from repo docs; allow.go runs allow and deny and edits config.toml.
 - Redaction: redact.go masks secrets and PII; redactcheck.go inspects hits; transcript.go strips private spans.
 - Installer: init.go creates config and coordinates setup; hooks.go, antigravity.go, extension.go install integrations.
 - Agents' transcript readers: transcript.go reads Claude/Codex; antigravity.go reads Antigravity; extension.go reads omp/pi.
