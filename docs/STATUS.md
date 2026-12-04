@@ -87,3 +87,6 @@ Order to follow: use it daily, add canary and off switch, pause agentmemory for 
 | Git history rewrite (drop the committed binary), then version tags | Clean first push |
 | Doctor: show the Antigravity sweep line only for folders AGY has used | Today it warns "has not run" in folders AGY never opened |
 | Package layout: `cmd/recallmem/main.go` plus `internal/` packages (store, hooks/agents, transcript, redact, llm, inject, brief) instead of 40+ files in one root package | Readable for contributors; do it together with the store interface, which creates the first real package boundary |
+
+## Lesson for phase 4 (code map / AST graph), from the user
+Agents do not use a capability unless they are told about it at the start: graphify and code-review-graph were installed for mltreelib, but agents rarely used them, and the mltreelib .codegraph index was deleted on 2026-12-04 for that reason (graphify-out was kept). So the code map must be announced in inject: one or two lines saying it exists and the exact command to call (for example `recallmem map where <symbol>`), plus the few files touched recently. A tool nobody mentions at session start is a tool nobody uses.
