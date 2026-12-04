@@ -6,7 +6,7 @@ At the start of a session, a coding agent knows what happened in the project bef
 summarizes finished sessions with a cheap LLM and saves the summaries to engram, which injects them at the
 next session start. The main agent spends no tokens on memory.
 
-Status: phase 1 is done (Claude Code and Codex CLI). Phase 2 (Antigravity, oh-my-pi, pi, `retry`, PostToolUse checkpoints) is in progress. See [SPEC.md](SPEC.md). One Go binary, standard library only, plus the `sqlite3` CLI for Antigravity.
+Status: phase 1 is done (Claude Code and Codex CLI). Phase 2 (Antigravity, oh-my-pi, pi, `retry`, PostToolUse checkpoints) is in progress. See [SPEC.md](docs/SPEC.md). One Go binary, standard library only, plus the `sqlite3` CLI for Antigravity.
 
 ## Install
 
@@ -186,7 +186,7 @@ path. Add `--dry-run` to print the resulting JSON without writing anything. The 
 `SessionStart` runs `inject`, which prints the session-start text to stdout. `Stop` runs `checkpoint` after each turn; it
 returns at once (see [Checkpoints](#checkpoints)). `SessionEnd` runs `summarize`,
 which starts a detached `summarize-run` and returns at once, so ending a session never waits on the LLM.
-`hooks/claude.json` and `hooks/codex.json` show the entries that `install` writes, with a placeholder path. For a step-by-step live test, see [INSTALL-codex.md](INSTALL-codex.md).
+`hooks/claude.json` and `hooks/codex.json` show the entries that `install` writes, with a placeholder path. For a step-by-step live test, see [INSTALL-codex.md](docs/INSTALL-codex.md).
 
 ### What inject prints
 
@@ -212,6 +212,7 @@ or `dropped: none`. Inject prints only the context, with no budget line.
 
 `instructions/AGENTS.snippet.md` is a short section you may paste into `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`.
 It tells the agent to read the injected memory first, and not to write summaries itself.
+The [RecallMem skill](skills/recallmem/SKILL.md) guides agents through memory inspection, missing context, and setup.
 
 ### Project brief
 
@@ -300,4 +301,4 @@ The tests use fixture transcripts in `testdata/` and fake LLM and engram servers
 
 ## Not yet
 
-Phase 3 (a local read-only viewer), the code map, the subscription-backed summarizer and the optional graph. See the phases in [SPEC.md](SPEC.md).
+Phase 3 (a local read-only viewer), the code map, the subscription-backed summarizer and the optional graph. See the phases in [SPEC.md](docs/SPEC.md).
