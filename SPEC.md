@@ -104,7 +104,7 @@ What we avoid:
 
 ## Phases
 
-1. **Summarize + inject** for Claude Code and Codex. Config, OpenAI-compatible client, engram writer, state file, `recallmem install <agent>`.
+1. **Summarize + inject** for Claude Code and Codex. Config, OpenAI-compatible client, engram writer, state file, `recallmem hooks install|uninstall|status --agent <agent>`.
    Also in phase 1: the project brief (one `project_brief` observation per project, merged after each summary; `recallmem brief [--seed]`, inject shows it first) and `recallmem doctor` (setup checks, `--no-llm` to skip the LLM request).
 2. **Antigravity + omp.** Session-start sweep for Antigravity (read its SQLite), TS extension for omp. Remove the gentle-ai-engram and agentmemory hooks they replace.
 3. **Code map** (the graphify part). A fast local index of symbols and references so agents search less. Inject only a short map of the files touched recently; answer the rest on demand through a CLI or MCP tool.

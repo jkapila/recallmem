@@ -1,10 +1,19 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "recallmem inject --agent claude" } ] }
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          { "type": "command", "command": "/abs/path/recallmem inject --agent claude", "timeout": 10 }
+        ]
+      }
     ],
     "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "recallmem summarize --agent claude" } ] }
+      {
+        "hooks": [
+          { "type": "command", "command": "/abs/path/recallmem summarize --agent claude", "timeout": 5 }
+        ]
+      }
     ]
   }
 }

@@ -85,14 +85,25 @@ A local `base_url` (`localhost`, `127.0.0.1` or `::1`) is never skipped.
 
 ## Register the hooks
 
-The files in `hooks/` are examples. Nothing is installed for you.
+```sh
+recallmem hooks install --agent claude      # ~/.claude/settings.json
+recallmem hooks install --agent codex       # ~/.codex/hooks.json
+recallmem hooks status --agent codex        # installed / not installed, per event
+recallmem hooks uninstall --agent codex     # removes only RecallMem's entries
+```
 
-- Claude Code: merge `hooks/claude.json` into `~/.claude/settings.json` (or a project's `.claude/settings.json`).
-- Codex CLI: merge `hooks/codex.json` into `~/.codex/hooks.json`, appending to any arrays that already exist.
-  Codex asks you to trust new hooks. For a step-by-step live test, see [INSTALL-codex.md](INSTALL-codex.md).
+`install` adds a `SessionStart` entry (`inject`) and a `SessionEnd` entry (`summarize`) that run this binary by its absolute
+path. Add `--dry-run` to print the resulting JSON without writing anything. The rules:
+
+- Every other key and every other hook entry is kept. Running `install` twice adds nothing.
+- Before a change, the file is copied to `<file>.recallmem.bak` (only the latest copy is kept).
+- A file that is not one JSON object is refused and left unchanged. A missing file is created with only the hooks.
+- Codex asks you to trust new hooks: run `codex` once interactively and accept them. `install --agent codex` prints this, and
+  the optional `enabled = false` line for engram's own plugin.
 
 `SessionStart` runs `inject`, which prints the session-start text to stdout. `SessionEnd` runs `summarize`,
 which starts a detached `summarize-run` and returns at once, so ending a session never waits on the LLM.
+`hooks/claude.json` and `hooks/codex.json` show the entries that `install` writes, with a placeholder path. For a step-by-step live test, see [INSTALL-codex.md](INSTALL-codex.md).
 
 ### What inject prints
 
@@ -143,6 +154,7 @@ in one LLM call and saves the result.
 | `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
 | `recallmem brief [--cwd DIR] [--seed]` | Prints the project brief. `--seed` builds and saves a first brief from the last 10 session summaries (one LLM call). |
 | `recallmem doctor [--cwd DIR] [--no-llm]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. One line per check; exits 1 if a check fails. `--no-llm` skips the LLM request. |
+| `recallmem hooks install\|uninstall\|status --agent claude\|codex [--dry-run]` | Adds, removes or shows RecallMem's `SessionStart` and `SessionEnd` hook entries in `~/.claude/settings.json` or `~/.codex/hooks.json`. See [Register the hooks](#register-the-hooks). |
 | `recallmem redact-check [--cwd DIR] [--file PATH]` | Runs redaction over the brief seed input for the project (or over a file) and prints the rule counts and, for each match, 20 characters of context with the match shown as `<rule>`. Never prints a value. For finding false positives. |
 
 A session is saved once. Its id goes into `~/.local/state/recallmem/done.json`. If the LLM or engram fails,

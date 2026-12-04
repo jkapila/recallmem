@@ -4,14 +4,14 @@
       {
         "matcher": "startup|resume|clear",
         "hooks": [
-          { "type": "command", "command": "recallmem inject --agent codex", "timeout": 10 }
+          { "type": "command", "command": "/abs/path/recallmem inject --agent codex", "timeout": 10 }
         ]
       }
     ],
     "SessionEnd": [
       {
         "hooks": [
-          { "type": "command", "command": "recallmem summarize --agent codex", "timeout": 5 }
+          { "type": "command", "command": "/abs/path/recallmem summarize --agent codex", "timeout": 5 }
         ]
       }
     ]

@@ -29,47 +29,28 @@ Edit the file and keep one block only:
 
 Then run `chmod 600 ~/.config/recallmem/config.toml` if you put an `api_key` in the file.
 
-## 3. Add the hooks to `~/.codex/hooks.json`
+## 3. Add the hooks
 
-Codex reads `~/.codex/hooks.json`. Its top level is `{"hooks": {...}}`, and each event holds an array of groups.
-Your file already has a `SessionStart` array (it runs the gentle-ai skill-registry refresh). **Append to that array.
-Do not add a second `SessionStart` key:** JSON keeps only the last duplicate key, and your existing hook would stop running.
+Preview the change first, then install. Both commands use the absolute path of the binary:
 
-Add this element to the end of the existing `SessionStart` array:
-
-```json
-{
-  "matcher": "startup|resume|clear",
-  "hooks": [
-    { "type": "command", "command": "/home/<you>/.local/bin/recallmem inject --agent codex", "timeout": 10 }
-  ]
-}
+```sh
+recallmem hooks install --agent codex --dry-run
+recallmem hooks install --agent codex
+recallmem hooks status --agent codex
 ```
 
-Your file has no `SessionEnd` key yet. Add this new key next to `SessionStart`:
+The installer keeps your existing `SessionStart` hook (the gentle-ai skill-registry refresh) and every other key.
+It copies `~/.codex/hooks.json` to `~/.codex/hooks.json.recallmem.bak` first. Check that the file is still valid JSON:
+`python3 -I -m json.tool ~/.codex/hooks.json > /dev/null`.
 
-```json
-"SessionEnd": [
-  {
-    "hooks": [
-      { "type": "command", "command": "/home/<you>/.local/bin/recallmem summarize --agent codex", "timeout": 5 }
-    ]
-  }
-]
-```
-
-Use the absolute path in `command`. Hooks may not get the PATH from your shell.
-Check the file is still valid JSON: `python3 -I -m json.tool ~/.codex/hooks.json > /dev/null`.
-
-The `startup|resume|clear` matcher and the `timeout` in seconds follow the engram Codex plugin
-(`~/.codex/plugins/cache/engram/engram/0.1.5/hooks/hooks.json`). That plugin also has its own `SessionStart`
-and `SessionEnd` hooks. Expect two memory blocks at session start: one from engram and one from RecallMem.
+The install also prints a note about engram's own Codex plugin, which injects session-start context too. Until you set
+`enabled = false` under `[plugins."engram@engram"]` in `~/.codex/config.toml`, you may see two memory blocks at session start.
+RecallMem does not edit that file.
 
 ## 4. Trust the hooks
 
-Codex asks you to review and trust new hooks. Approve only the two `recallmem` commands.
-The prompt wording and where Codex stores the trust hash are **not verified** here. Codex keeps the trust in
-`~/.codex/config.toml`. Do not edit that file by hand.
+Run `codex` once in an interactive shell and accept the two `recallmem` hooks when Codex asks. Approve only those two commands.
+Codex keeps the trust in `~/.codex/config.toml`. Do not edit that file by hand.
 
 ## 5. Run the test
 
@@ -111,8 +92,7 @@ endpoint or engram failed; the session is not marked done, so the next session e
 
 ## 6. Remove it
 
-1. Delete the two `recallmem` elements from the `SessionStart` array and the `SessionEnd` key from `~/.codex/hooks.json`.
-   Check the JSON again.
+1. Run `recallmem hooks uninstall --agent codex`. It removes only the two RecallMem entries.
 2. Remove the binary: `rm ~/.local/bin/recallmem`.
 3. Optional: remove the data with `rm -r ~/.config/recallmem ~/.local/state/recallmem`.
 4. Codex may still hold a trust entry for the removed commands in `~/.codex/config.toml`. You can remove it there,
