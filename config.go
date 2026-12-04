@@ -19,7 +19,10 @@ type Config struct {
 	Model     string
 	APIKeyEnv string // name of the env var holding the key; empty for no key
 	APIKey    string // key written in config.toml; used only when APIKeyEnv is unset
-	MaxTokens int    // transcript budget for the summarizer
+	MaxTokens int    // transcript budget for the summarizer, in tokens
+	// Hard ceilings per LLM call. Input is cut at the end; output is sent as max_tokens.
+	MaxInputTokens  int
+	MaxOutputTokens int
 
 	RemoteProjects []string // engram projects allowed to send transcripts to a remote base_url
 	Redact         bool     // mask secrets and PII; always on for a remote base_url
@@ -80,10 +83,12 @@ func warnKeyPerms(cfg Config, stderr io.Writer) {
 
 func defaultConfig() Config {
 	return Config{
-		BaseURL:   "http://localhost:8080/v1",
-		Model:     "local",
-		MaxTokens: 8000,
-		Redact:    true,
+		BaseURL:         "http://localhost:8080/v1",
+		Model:           "local",
+		MaxTokens:       8000,
+		MaxInputTokens:  8000,
+		MaxOutputTokens: 600,
+		Redact:          true,
 	}
 }
 
@@ -142,6 +147,17 @@ func loadConfig() (Config, error) {
 			return cfg, fmt.Errorf("%s: summarize.max_tokens must be a positive integer", path)
 		}
 		cfg.MaxTokens = n
+	}
+	for key, dst := range map[string]*int{"max_input_tokens": &cfg.MaxInputTokens, "max_output_tokens": &cfg.MaxOutputTokens} {
+		v, ok := tbl["llm"][key]
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return cfg, fmt.Errorf("%s: llm.%s must be a positive integer", path, key)
+		}
+		*dst = n
 	}
 	if v, ok := tbl["privacy"]["remote_projects"]; ok {
 		list, err := parseList(v)

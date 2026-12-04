@@ -100,8 +100,13 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	} else {
 		fmt.Fprintf(logw, "recallmem: session %s private=%d redaction off (local base_url)\n", h.SessionID, private)
 	}
-	turns = trimTail(turns, cfg.MaxTokens)
-	summary, err := chatComplete(ctx, cfg, summaryPrompt, renderTurns(turns))
+	// The transcript budget also has to leave room for the prompt inside llm.max_input_tokens.
+	before := renderTurns(turns)
+	turns = trimTail(turns, min(cfg.MaxTokens, cfg.MaxInputTokens-len(summaryPrompt)/4))
+	if renderTurns(turns) != before {
+		fmt.Fprintf(logw, "recallmem: session %s transcript trimmed to the newest turns\n", h.SessionID)
+	}
+	summary, err := chatComplete(ctx, cfg, summaryPrompt, renderTurns(turns), cfg.MaxOutputTokens, logw)
 	if err != nil {
 		return err
 	}

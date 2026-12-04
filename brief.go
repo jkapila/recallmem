@@ -16,6 +16,8 @@ const (
 	briefType      = "project_brief"
 	briefBytes     = 1500 // cap for the brief in the file and in inject
 	briefSeedCount = 10   // session summaries that `brief --seed` reads
+	// briefMaxOutputTokens is the brief reply limit; llm.max_output_tokens lowers it.
+	briefMaxOutputTokens = 500
 )
 
 const briefPrompt = `You maintain the PROJECT BRIEF: a short, always-current note for the next coding agent on this project.
@@ -122,7 +124,7 @@ func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, inpu
 		return "", err
 	}
 	fmt.Fprintf(logw, "recallmem: project %s brief input redacted: %s\n", project, hitSummary(hits))
-	reply, err := chatComplete(ctx, cfg, briefPrompt, text)
+	reply, err := chatComplete(ctx, cfg, briefPrompt, text, min(cfg.MaxOutputTokens, briefMaxOutputTokens), logw)
 	if err != nil {
 		return "", err
 	}

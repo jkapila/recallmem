@@ -9,14 +9,23 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // chatComplete sends one system+user exchange to an OpenAI-compatible
-// /chat/completions endpoint and returns the reply text.
-func chatComplete(ctx context.Context, cfg Config, system, user string) (string, error) {
+// /chat/completions endpoint and returns the reply text. The input is held to
+// llm.max_input_tokens (4 characters per token) by cutting its end, and the
+// reply to maxOut tokens. Callers trim by turn first, so this is a backstop.
+func chatComplete(ctx context.Context, cfg Config, system, user string, maxOut int, logw io.Writer) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
+	limit := cfg.MaxInputTokens * 4
+	if sys := utf8.RuneCountInString(system); sys+utf8.RuneCountInString(user) > limit {
+		user = string([]rune(user)[:max(limit-sys, 0)])
+		fmt.Fprintf(logw, "recallmem: LLM input trimmed to %d tokens (llm.max_input_tokens)\n", cfg.MaxInputTokens)
+	}
 	status, data, err := postChat(ctx, cfg, map[string]any{
+		"max_tokens": maxOut,
 		"messages": []map[string]string{
 			{"role": "system", "content": system},
 			{"role": "user", "content": user},
