@@ -3,9 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -15,7 +17,39 @@ type Config struct {
 	BaseURL   string // OpenAI-compatible base URL, e.g. http://localhost:8080/v1
 	Model     string
 	APIKeyEnv string // name of the env var holding the key; empty for no key
+	APIKey    string // key written in config.toml; used only when APIKeyEnv is unset
 	MaxTokens int    // transcript budget for the summarizer
+}
+
+// key returns the API key to send: the env var named by APIKeyEnv when it is
+// set, otherwise the api_key from config.toml.
+func (c Config) key() string {
+	if c.APIKeyEnv != "" {
+		if k := os.Getenv(c.APIKeyEnv); k != "" {
+			return k
+		}
+	}
+	return c.APIKey
+}
+
+// warnKeyPerms warns when config.toml holds an api_key and other users can read
+// the file. It does not refuse to run. Windows file modes do not carry this
+// information, so it is skipped there.
+func warnKeyPerms(cfg Config, stderr io.Writer) {
+	if cfg.APIKey == "" || runtime.GOOS == "windows" {
+		return
+	}
+	path, err := configPath()
+	if err != nil {
+		return
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if fi.Mode().Perm()&0o044 != 0 {
+		fmt.Fprintf(stderr, "recallmem: warning: %s holds api_key and is readable by other users; run: chmod 600 %s\n", path, path)
+	}
 }
 
 func defaultConfig() Config {
@@ -71,7 +105,10 @@ func loadConfig() (Config, error) {
 	}
 	if v, ok := tbl["llm"]["api_key_env"]; ok {
 		cfg.APIKeyEnv = v
+	} else if strings.Contains(cfg.BaseURL, "openrouter.ai") {
+		cfg.APIKeyEnv = "OPENROUTER_API_KEY"
 	}
+	cfg.APIKey = tbl["llm"]["api_key"]
 	if v, ok := tbl["summarize"]["max_tokens"]; ok {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {

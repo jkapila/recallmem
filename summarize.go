@@ -149,6 +149,7 @@ func cmdSummarizeRun(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem summarize-run:", err)
 		return 1
 	}
+	warnKeyPerms(cfg, stderr)
 	statePath, err := statePath()
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem summarize-run:", err)

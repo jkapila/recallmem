@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
@@ -32,10 +31,8 @@ func chatComplete(ctx context.Context, cfg Config, system, user string) (string,
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if cfg.APIKeyEnv != "" {
-		if key := os.Getenv(cfg.APIKeyEnv); key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
-		}
+	if key := cfg.key(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
