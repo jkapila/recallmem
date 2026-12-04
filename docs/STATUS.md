@@ -6,7 +6,7 @@ Snapshot for any agent (Claude, Codex, Antigravity) picking up this repo. Update
 
 - Go, standard library only, one binary (`cmd/recallmem` plus `internal/` packages; layout in AGENTS.md).
 - Local commits on `main`. Nothing is pushed. The user pushes.
-- Install after changes: `go build -o ~/.local/bin/recallmem ./cmd/recallmem` from the repo root.
+- Install after changes: `go build -o ~/.local/bin/recallmem ./cmd/recallmem` from the repo root. Never build `.`: the root is now a library package, so `go build -o ... .` exits 0 and writes an archive over the binary, which breaks every hook.
 - Tests: 194 top-level, all pass. Run `go test ./...` outside the Codex sandbox (httptest is blocked there).
 
 Phases (docs/SPEC.md):
