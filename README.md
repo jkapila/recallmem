@@ -29,10 +29,15 @@ base_url    = "http://localhost:8080/v1"   # any OpenAI-compatible endpoint
 model       = "local"
 api_key_env = ""                           # name of an env var holding the key; empty for none
 api_key     = ""                           # optional key in this file, used only if the env var is unset
+max_input_tokens  = 8000                   # hard cap on input per LLM call, about 4 characters per token
+max_output_tokens = 600                    # cap on the reply (max_tokens); the brief uses at most 500
 
 [summarize]
 max_tokens = 8000                          # transcript budget, about 4 characters per token
 ```
+
+`max_input_tokens` is enforced in code: the transcript is cut to the newest turns that fit, and any input still over the
+ceiling is cut at its end. Each trim is logged. `max_output_tokens` is sent as `max_tokens` on every request.
 
 Defaults: `base_url` `http://localhost:8080/v1` (llama.cpp, Ollama, LM Studio), model `local`, no key.
 When `base_url` contains `openrouter.ai` and `api_key_env` is not set, `api_key_env` is `OPENROUTER_API_KEY`.
@@ -47,6 +52,10 @@ writes a warning to `~/.local/state/recallmem/summarize.log`. Run `chmod 600` on
 Summaries are made from the transcript's user and assistant text. Tool calls and tool output are never sent.
 **A remote `base_url` (for example OpenRouter) sends the redacted transcript text off this machine.**
 With a local model (the default), nothing leaves the machine.
+
+Text between `<private>` and `</private>` (any case, may span lines) is removed from the transcript before anything else, so it
+is never sent to the LLM and never stored. An unclosed `<private>` hides the rest of that turn. The summarize log counts the
+spans as `private=N`.
 
 Before the LLM call, RecallMem masks secrets and PII in every turn. Each match becomes `[REDACTED:<rule>]`:
 
@@ -92,12 +101,15 @@ Inject prints at most 6000 bytes, in this order:
 3. `## Recent memory`: the 15 newest observation titles for the project, one line each: `- [type] title (YYYY-MM-DD)`.
 
 Over the 6000-byte cap, recent titles are dropped first. Summary and brief titles are never listed under Recent memory.
+A section that is cut ends with `(trimmed)` at the cut, so the agent can see that something is missing.
 
 If engram is down, or the project has nothing, inject prints nothing and exits 0.
 Every inject also writes exactly what it printed to `~/.local/state/recallmem/last-inject-<agent>.md`.
 
 To see what a session would get, run `recallmem show [--cwd DIR]` (default: the current directory). It
 prints the same text as inject, does not write the last-inject file, and exits 1 with a message if engram is down.
+After the text, `show` writes one line to stderr, for example `~412 tokens (1650 bytes) injected; dropped: 3 recent titles`
+or `dropped: none`. Inject prints only the context, with no budget line.
 
 ### Tell the agent about it
 
@@ -109,6 +121,10 @@ It tells the agent to read the injected memory first, and not to write summaries
 After each summary is saved, a second LLM call merges the session summary into one brief per project. The brief has five sections:
 `## Overall goal`, `## Current state`, `## Decisions` (with why), `## Open ideas` and `## Pitfalls`. It is stored in engram as one
 `project_brief` observation (topic key `recallmem/project/<project>`), so each run replaces the previous brief.
+Each saved brief is also written to `~/.local/state/recallmem/brief-<project>.md`. Engram reads only its newest rows, so
+an older brief can be missing from them; the merge, `brief --seed` and inject then use the local copy instead of starting over.
+Summaries tag notable items inline as `[decision]`, `[gotcha]`, `[bugfix]` or `[discovery]`; the brief maps
+`[decision]` to Decisions, `[gotcha]` to Pitfalls and open `[discovery]` items to Open ideas.
 The brief call uses the same privacy policy as the summary. If it fails, the summary is kept and the error goes to the log;
 the session is still marked done.
 
@@ -120,7 +136,7 @@ in one LLM call and saves the result.
 | Command | What it does |
 |---|---|
 | `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints the last session and recent memory for the project, capped at 6000 bytes. Prints nothing if engram is down. |
-| `recallmem show [--cwd DIR]` | Prints what inject would print for a directory. For humans; writes nothing. |
+| `recallmem show [--cwd DIR]` | Prints what inject would print for a directory, then a budget line on stderr. For humans; writes nothing. |
 | `recallmem summarize --agent claude\|codex` | Reads hook JSON on stdin, starts `summarize-run` detached, returns at once. |
 | `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
 | `recallmem brief [--cwd DIR] [--seed]` | Prints the project brief. `--seed` builds and saves a first brief from the last 10 session summaries (one LLM call). |

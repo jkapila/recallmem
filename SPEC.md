@@ -72,9 +72,35 @@ Local is the default. A remote endpoint sends transcripts off the machine, so th
 
 Transcript text is redacted before trimming and before the LLM call (layers: env values, pattern rules, high-entropy tokens; rule names are logged, never values). Config `[privacy]`: `remote_projects` is the allow-list for a non-local `base_url`; `redact` is on by default and forced on for a remote endpoint. A remote endpoint skips a session (not marked done) when the project is not listed, or when a PEM block or entropy token is found after redaction. Local means `localhost`, `127.0.0.1` or `::1`.
 
-### Summary format (borrowed from gentle-ai/engram)
+Config `[privacy]` and the `<private>` tags: text between `<private>` and `</private>` is removed from the transcript before
+redaction and is never sent or stored. An unclosed tag hides to the end of its turn.
 
-Goal, Instructions, Discoveries, Accomplished, Next steps, Relevant files. One memory per topic key: update it, do not add duplicates.
+### Limits
+
+Every LLM call has a hard input ceiling (`llm.max_input_tokens`, default 8000) and a reply ceiling sent as `max_tokens`
+(`llm.max_output_tokens`, default 600; the brief uses at most 500). Input over the ceiling is cut and logged.
+
+### Summary format
+
+Goal, Investigated, Learned, Accomplished, Next steps, Relevant files. The model tags notable items inline as `[decision]`,
+`[gotcha]`, `[bugfix]` or `[discovery]`, and the brief maps them to its sections. One memory per topic key: update it, do not add duplicates.
+
+## Lessons from claude-mem and agentmemory
+
+What we took:
+
+- One LLM call per finished session, not per tool use. The main agent pays nothing for memory.
+- Memory is written at session end and read once at session start.
+- Injected text has a fixed budget, and every cut is visible (`(trimmed)`, the budget line).
+- One memory per topic key, so a retry updates it instead of adding a duplicate.
+- Local by default, with a remote endpoint behind an explicit allow-list.
+
+What we avoid:
+
+- Per-tool-use LLM calls.
+- Per-turn work or per-turn injection.
+- No spend cap: every call has a hard input and output ceiling.
+- Silent drops: anything cut from the output or the input is marked and logged.
 
 ## Phases
 

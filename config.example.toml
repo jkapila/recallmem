@@ -7,12 +7,16 @@
 # model       = "google/gemini-2.5-flash-lite"   # example name; check it on openrouter.ai/models first
 # api_key_env = "OPENROUTER_API_KEY"            # the env var wins; api_key below is the fallback
 # api_key     = ""                              # optional; if set, run: chmod 600 on this file
+# max_input_tokens  = 8000                      # hard cap on input per LLM call, about 4 characters per token
+# max_output_tokens = 600                       # cap on the reply; the brief uses at most 500
 
 # --- Block 2: local llama.cpp server (nothing leaves this machine) ---
 # [llm]
 # base_url    = "http://localhost:8080/v1"
 # model       = "local"
 # api_key_env = ""
+# max_input_tokens  = 8000                      # same ceiling for a local model; a long transcript is cut to fit
+# max_output_tokens = 600
 
 # [summarize]
 # max_tokens = 8000                             # transcript budget, about 4 characters per token
