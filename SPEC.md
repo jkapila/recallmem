@@ -1,6 +1,6 @@
 # RecallMem: spec
 
-Status: draft, 2026-12-04. Nothing is built yet.
+Status: phase 1 built, phase 2 in progress (2026-12-04).
 
 ## Goal
 
@@ -17,9 +17,9 @@ At the start of a session, any coding agent knows what is happening in the proje
 - Orchestration, review gates, personas, delegation rules (the heavy parts of gentle-ai).
 - A graph in phase 1.
 
-## Agents (phase 1)
+## Agents
 
-Claude Code, Codex CLI, Antigravity CLI (`agy`), oh-my-pi (`omp`). Later: pi, OpenCode.
+Claude Code, Codex CLI, Antigravity CLI (`agy`), oh-my-pi (`omp`), pi (phase 2). Later: OpenCode.
 
 Hook surface, from local binaries, config and bundled docs (web docs not yet checked):
 
@@ -121,14 +121,21 @@ What we avoid:
 
 ## Phases
 
-1. **Summarize + inject** for Claude Code and Codex. Config, OpenAI-compatible client, engram writer, state file, `recallmem hooks install|uninstall|status --agent <agent>`.
-   Also in phase 1: the project brief (one `project_brief` observation per project, merged after each summary; `recallmem brief [--seed]`, inject shows it first) and `recallmem doctor` (setup checks, `--no-llm` to skip the LLM request).
-2. **Antigravity + omp.** Session-start sweep for Antigravity (read its SQLite), TS extension for omp. Remove the gentle-ai-engram and agentmemory hooks they replace.
-3. **Code map** (the graphify part). A fast local index of symbols and references so agents search less. Inject only a short map of the files touched recently; answer the rest on demand through a CLI or MCP tool.
-4. **Subscription-backed summarizer.** A `cli` provider that runs an installed agent headless with the user's own subscription: `claude -p --model haiku`, `codex exec`, and `agy` if it has a headless mode. Must set a guard env var (`RECALLMEM_INNER=1`) so the inner session's own hooks do not recurse, and must respect each tool's rate limits and terms.
-5. **Optional graph** over memories and code, only if phase 3 shows the need.
+1. **Phase 1 (done).** Summarize and inject for Claude Code and Codex: engram writer, state files, project brief, fading,
+   checkpoints, redaction and privacy, `init`, `doctor`, `brief`, `show`, and hooks for claude and codex.
+2. **Phase 2 (in progress).** Antigravity (session-start sweep over its conversation list, reading transcript.jsonl), omp and pi
+   (TypeScript extensions that call the binary), `retry`, and PostToolUse checkpoints.
+3. **Phase 3: viewer.** `recallmem view`, a read-only web page on 127.0.0.1 only, no auth, served by the binary (net/http and one
+   embedded HTML file). Per project: brief, session summaries over time, recent memory, last-inject files, log, retry queue.
+   Not built yet. A TUI is the alternative to judge once the viewer exists.
+4. **Phase 4: code map** (the graphify part). A fast local index of symbols and references, so agents search less. Inject a
+   short map of recently touched files; answer the rest on demand through a CLI or MCP tool.
+5. **Phase 5: subscription-backed summarizer.** A `cli` provider that runs an installed agent headless with the user's own
+   subscription (`claude -p --model haiku`, `codex exec`, and `agy` if it has a headless mode). Must set `RECALLMEM_INNER=1`
+   and respect each tool's rate limits and terms.
+6. **Phase 6: optional graph** over memories and code, only if phase 4 shows the need.
 
-### Phase 3 open question: parsing without breaking "one portable binary"
+### Code map open question (phase 4): parsing without breaking "one portable binary"
 
 - go-tree-sitter needs cgo, which makes cross-platform release builds harder.
 - Options to evaluate: a pure-Go tree-sitter port, Go's own `go/ast` plus per-language grammars, or a ctags-style fast symbol pass first, with full AST later.

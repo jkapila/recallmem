@@ -6,7 +6,7 @@ At the start of a session, a coding agent knows what happened in the project bef
 summarizes finished sessions with a cheap LLM and saves the summaries to engram, which injects them at the
 next session start. The main agent spends no tokens on memory.
 
-Status: phase 1 (Claude Code and Codex CLI), with rolling checkpoints and fading memory. See [SPEC.md](SPEC.md). Phase 1 is one Go binary, standard library only.
+Status: phase 1 is done (Claude Code and Codex CLI). Phase 2 (Antigravity, oh-my-pi, pi, `retry`, PostToolUse checkpoints) is in progress. See [SPEC.md](SPEC.md). One Go binary, standard library only, plus the `sqlite3` CLI for Antigravity.
 
 ## Install
 
@@ -135,9 +135,46 @@ recallmem hooks install --agent claude      # ~/.claude/settings.json
 recallmem hooks install --agent codex       # ~/.codex/hooks.json
 recallmem hooks status --agent codex        # installed / not installed, per event
 recallmem hooks uninstall --agent codex     # removes only RecallMem's entries
+recallmem hooks install --agent antigravity # ~/.gemini/config/hooks.json, group "recallmem" only
+recallmem hooks install --agent omp         # extension in ~/.omp/agent/recallmem, listed in config.yml
+recallmem hooks install --agent pi          # extension in ~/.pi/agent/extensions/recallmem.ts
 ```
 
-`install` adds a `SessionStart` entry (`inject`), a `Stop` entry (`checkpoint`, 5 s timeout) and a `SessionEnd` entry (`summarize`), each running this binary by its absolute
+### Hook matrix
+
+Each row is an event and the RecallMem command it runs. "none" means the agent has no such event.
+
+| Event | Claude Code | Codex | Antigravity | omp | pi |
+|---|---|---|---|---|---|
+| Session start | `inject` (SessionStart) | `inject` (SessionStart) | `inject` (SessionStart), also starts `sweep` | `inject` (before the first prompt, via extension) | `inject` (via extension) |
+| After each tool call | `checkpoint` (PostToolUse) | `checkpoint` (PostToolUse) | `checkpoint` (PostToolUse) | `checkpoint` (turn_end) | `checkpoint` (turn_end) |
+| After each turn | `checkpoint` (Stop) | `checkpoint` (Stop) | `checkpoint` (Stop) | (turn_end) | (turn_end) |
+| Session end | `summarize` (SessionEnd) | `summarize` (SessionEnd) | none (the sweep covers it) | `summarize` (session_shutdown) | `summarize` (session_shutdown) |
+
+Antigravity injects its reply as JSON, `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`, as its hooks doc requires.
+Every hook reply is a JSON object on stdout.
+
+PostToolUse checkpoints mean a long turn still gets memory. A scan that runs less than 15 seconds after the last one returns
+at once, without reading the transcript. A scan reads only the bytes added since the last scan.
+
+### Antigravity sweep
+
+Antigravity has no SessionEnd hook. At session start, `inject` starts `recallmem sweep --agent antigravity --cwd DIR` detached
+and returns at once. The sweep reads `~/.gemini/antigravity-cli/conversation_summaries.db` through `sqlite3 -readonly -json`, takes
+the conversations of this folder that were last modified more than 10 minutes ago and after the last sweep's cut-off, skips
+sub-agent conversations, and summarizes each one from its `brain/<id>/.system_generated/logs/transcript.jsonl` (user and
+assistant text only). A conversation whose attempt fails is recorded and left to `retry`, so the sweep does not retry it on
+every session start.
+
+### omp and pi
+
+`hooks install --agent omp` copies the extension into `~/.omp/agent/recallmem/index.ts` and adds that folder to the
+`extensions:` list in `~/.omp/agent/config.yml`. The config is edited as text, with a backup. The edit refuses any
+structure it does not know (a flow list, a second `extensions` key, an odd indent). `hooks install --agent pi` writes one file,
+`~/.pi/agent/extensions/recallmem.ts`, which pi loads by itself. Both extensions only call the `recallmem` binary, whose absolute
+path is written into the copy. `uninstall` reverses both; a file that is not RecallMem's is never overwritten.
+
+`install` adds a `SessionStart` entry (`inject`), a `PostToolUse` and a `Stop` entry (`checkpoint`, 5 s timeout) and a `SessionEnd` entry (`summarize`), each running this binary by its absolute
 path. Add `--dry-run` to print the resulting JSON without writing anything. The rules:
 
 - Every other key and every other hook entry is kept. Running `install` twice adds nothing.
@@ -205,7 +242,7 @@ the error names that file.
 
 ## Checkpoints
 
-A session that never ends cleanly still gets memory. The `Stop` hook (after each turn) runs `recallmem checkpoint --agent <a>`,
+A session that never ends cleanly still gets memory. The `PostToolUse` hook (after each tool call) and the `Stop` hook (after each turn) run `recallmem checkpoint --agent <a>`,
 which takes a fast path with no LLM call and no engram call. It reads only the transcript lines added since the last checkpoint
 and counts tool calls (Claude `tool_use` blocks, Codex `function_call` and `custom_tool_call` items). When `checkpoint.every_tools`
 calls or `checkpoint.every_minutes` minutes have passed, and the new user and assistant text is at least `checkpoint.min_new_tokens`
@@ -224,7 +261,9 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | Command | What it does |
 |---|---|
 | `recallmem init [--agent claude\|codex ...] [--seed N] [--dry-run]` | Sets up the config (only if missing), the hooks for each agent, runs doctor with `--no-llm`, and with `--seed N` seeds this folder's brief. |
-| `recallmem checkpoint --agent claude\|codex` | Stop hook. Reads hook JSON on stdin; returns at once, and starts a checkpoint detached when a threshold is reached. See [Checkpoints](#checkpoints). |
+| `recallmem checkpoint --agent claude\|codex\|antigravity\|omp\|pi` | PostToolUse and Stop hook. Reads hook JSON on stdin; returns at once, and starts a checkpoint detached when a threshold is reached. See [Checkpoints](#checkpoints). |
+| `recallmem retry [--project P] [--dry-run]` | Runs again, one at a time, each session whose last attempt failed and is not done, in the mode that failed. `--dry-run` lists them and makes no request. |
+| `recallmem sweep --agent antigravity --cwd DIR` | Internal: started detached by `inject` for Antigravity. Summarizes the folder's finished conversations. |
 | `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints the last session and recent memory for the project, capped at 6000 bytes. Prints nothing if engram is down. |
 | `recallmem show [--cwd DIR]` | Prints what inject would print for a directory, then a budget line on stderr. For humans; writes nothing. |
 | `recallmem summarize --agent claude\|codex` | Reads hook JSON on stdin, starts `summarize-run` detached, returns at once. |
@@ -261,5 +300,4 @@ The tests use fixture transcripts in `testdata/` and fake LLM and engram servers
 
 ## Not yet
 
-Antigravity, omp, the session-start sweep, a `recallmem install` command, and the subscription-backed
-summarizer are later phases. See [SPEC.md](SPEC.md).
+Phase 3 (a local read-only viewer), the code map, the subscription-backed summarizer and the optional graph. See the phases in [SPEC.md](SPEC.md).
