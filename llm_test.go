@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,5 +127,100 @@ func TestLLMLimitsMustBePositive(t *testing.T) {
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%q: want an error", src)
 		}
+	}
+}
+
+// rawServer answers every chat request with body, so a test controls the JSON exactly.
+func rawServer(t *testing.T, body string) (*string, *httptest.Server) {
+	t.Helper()
+	var last string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		last = string(b)
+		io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return &last, srv
+}
+
+func TestEmptyReplyNamesFinishReasonAndTokens(t *testing.T) {
+	const body = `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":null,"reasoning":"hidden thoughts"}}],` +
+		`"usage":{"completion_tokens":1000,"completion_tokens_details":{"reasoning_tokens":980}}}`
+	_, srv := rawServer(t, body)
+	cfg := defaultConfig()
+	cfg.BaseURL = srv.URL + "/v1"
+	var logw bytes.Buffer
+	_, err := chatComplete(context.Background(), cfg, "sys", "user", 1000, &logw)
+	if err == nil {
+		t.Fatal("null content must be an error, not text")
+	}
+	want := "model returned no text (finish_reason=length, 1000 completion tokens, 980 reasoning): likely a reasoning model"
+	if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hidden thoughts") {
+		t.Fatalf("error = %q", err)
+	}
+}
+
+func TestReasoningTextIsNeverTheReply(t *testing.T) {
+	_, srv := rawServer(t, `{"choices":[{"finish_reason":"stop","message":{"content":"","reasoning":"thinking aloud"}}]}`)
+	cfg := defaultConfig()
+	cfg.BaseURL = srv.URL + "/v1"
+	var logw bytes.Buffer
+	if got, err := chatComplete(context.Background(), cfg, "sys", "user", 100, &logw); err == nil {
+		t.Fatalf("reasoning field returned as reply: %q", got)
+	}
+}
+
+func TestReasoningParamOnlyForOpenRouter(t *testing.T) {
+	tests := []struct {
+		name, baseURL, reasoning string
+		wantKey                  string // "" means no reasoning key is sent
+		wantNote                 bool
+	}{
+		{name: "openrouter off", baseURL: "https://openrouter.ai", reasoning: "off", wantKey: `"reasoning":{"enabled":false}`},
+		{name: "openrouter low", baseURL: "https://openrouter.ai", reasoning: "low", wantKey: `"reasoning":{"effort":"low"}`},
+		{name: "openrouter default sends nothing", baseURL: "https://openrouter.ai", reasoning: "default"},
+		{name: "other endpoint ignores off", baseURL: "", reasoning: "off", wantNote: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reasoningNoted.Store(false)
+			fake, srv := newFakeServers(t, validSummary)
+			old := http.DefaultClient.Transport
+			http.DefaultClient.Transport = remoteTransport{target: srv.URL}
+			t.Cleanup(func() { http.DefaultClient.Transport = old })
+			cfg := defaultConfig()
+			cfg.BaseURL = srv.URL + "/v1" // a local fake, unless the case names OpenRouter
+			if tt.baseURL != "" {
+				cfg.BaseURL = tt.baseURL + "/v1"
+			}
+			cfg.Reasoning = tt.reasoning
+			var logw bytes.Buffer
+			if _, err := chatComplete(context.Background(), cfg, "sys", "user", 100, &logw); err != nil {
+				t.Fatal(err)
+			}
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			body := fake.llmBodies[0]
+			if tt.wantKey == "" && strings.Contains(body, `"reasoning"`) {
+				t.Errorf("request has a reasoning key: %s", body)
+			}
+			if tt.wantKey != "" && !strings.Contains(body, tt.wantKey) {
+				t.Errorf("request lacks %s: %s", tt.wantKey, body)
+			}
+			if got := strings.Contains(logw.String(), "llm.reasoning"); got != tt.wantNote {
+				t.Errorf("stderr note = %v, want %v: %q", got, tt.wantNote, logw.String())
+			}
+		})
+	}
+}
+
+func TestReasoningValuesValidated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("RECALLMEM_CONFIG", path)
+	if err := os.WriteFile(path, []byte("[llm]\nreasoning = \"high\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("reasoning = high should be rejected")
 	}
 }

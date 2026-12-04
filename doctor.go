@@ -65,7 +65,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	if *noLLM {
 		r.line("!", "router: skipped (--no-llm)")
 	} else {
-		checkRouter(r, cfg)
+		checkRouter(r, cfg, stderr)
 	}
 	checkPrivacy(r, cfg, project, perr == nil)
 	checkHooks(r)
@@ -129,15 +129,16 @@ func checkKey(r *doctorReport, cfg Config) {
 	}
 }
 
-// checkRouter sends one tiny chat completion and reports the result.
-func checkRouter(r *doctorReport, cfg Config) {
+// checkRouter sends one tiny chat completion and reports the result. HTTP 200
+// is not enough: the reply must carry text.
+func checkRouter(r *doctorReport, cfg Config, logw io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	start := time.Now()
 	status, data, err := postChat(ctx, cfg, map[string]any{
-		"max_tokens": 5,
+		"max_tokens": 64,
 		"messages":   []map[string]string{{"role": "user", "content": "Reply with OK"}},
-	})
+	}, logw)
 	ms := time.Since(start).Milliseconds()
 	if err != nil {
 		msg := fmt.Sprintf("router: model %s at %s: no response (%v)", cfg.Model, cfg.BaseURL, err)
@@ -149,6 +150,19 @@ func checkRouter(r *doctorReport, cfg Config) {
 	}
 	if status != 200 {
 		r.line("✗", fmt.Sprintf("router: model %s, HTTP %d in %d ms: %s", cfg.Model, status, ms, truncate(strings.Join(strings.Fields(string(data)), " "), 200)))
+		return
+	}
+	reply, err := parseReply(data)
+	if err != nil {
+		r.line("✗", fmt.Sprintf("router: model %s, HTTP 200 but the reply is not JSON: %v", cfg.Model, err))
+		return
+	}
+	if reply.Text == "" {
+		fr := reply.FinishReason
+		if fr == "" {
+			fr = "unknown"
+		}
+		r.line("✗", fmt.Sprintf("router: model %s, HTTP 200 but empty reply (finish_reason=%s)", cfg.Model, fr))
 		return
 	}
 	r.line("✓", fmt.Sprintf("router: model %s, HTTP 200 in %d ms", cfg.Model, ms))

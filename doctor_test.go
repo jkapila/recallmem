@@ -39,7 +39,7 @@ func writeHooks(t *testing.T) {
 }
 
 func TestDoctorAllGood(t *testing.T) {
-	fake, srv := newFakeServers(t, "")
+	fake, srv := newFakeServers(t, "OK")
 	isolateEnv(t, srv.URL, srv.URL)
 	writeHooks(t)
 
@@ -63,7 +63,7 @@ func TestDoctorAllGood(t *testing.T) {
 }
 
 func TestDoctorLLMUnauthorized(t *testing.T) {
-	fake, srv := newFakeServers(t, "")
+	fake, srv := newFakeServers(t, "OK")
 	fake.llmStatus = http.StatusUnauthorized
 	isolateEnv(t, srv.URL, srv.URL)
 
@@ -77,7 +77,7 @@ func TestDoctorLLMUnauthorized(t *testing.T) {
 }
 
 func TestDoctorEngramDown(t *testing.T) {
-	_, srv := newFakeServers(t, "")
+	_, srv := newFakeServers(t, "OK")
 	isolateEnv(t, srv.URL, closedURL(t))
 
 	code, out := runDoctor(t, "--cwd", "/work/demo")
@@ -90,7 +90,7 @@ func TestDoctorEngramDown(t *testing.T) {
 }
 
 func TestDoctorRemoteUnlistedProject(t *testing.T) {
-	fake, srv := newFakeServers(t, "")
+	fake, srv := newFakeServers(t, "OK")
 	old := http.DefaultClient.Transport
 	http.DefaultClient.Transport = remoteTransport{target: srv.URL}
 	t.Cleanup(func() { http.DefaultClient.Transport = old })
@@ -111,7 +111,7 @@ func TestDoctorRemoteUnlistedProject(t *testing.T) {
 }
 
 func TestDoctorNoLLMMakesNoRequest(t *testing.T) {
-	fake, srv := newFakeServers(t, "")
+	fake, srv := newFakeServers(t, "OK")
 	isolateEnv(t, srv.URL, srv.URL)
 
 	code, out := runDoctor(t, "--cwd", "/work/demo", "--no-llm")
@@ -132,7 +132,7 @@ func TestDoctorNoLLMMakesNoRequest(t *testing.T) {
 func TestDoctorNeverPrintsKey(t *testing.T) {
 	const canary = "sk-doctor-canary-7f3a9c"
 	t.Run("env", func(t *testing.T) {
-		_, srv := newFakeServers(t, "")
+		_, srv := newFakeServers(t, "OK")
 		isolateEnv(t, srv.URL, srv.URL)
 		t.Setenv("RECALLMEM_TEST_KEY", canary)
 		code, out := runDoctor(t, "--cwd", "/work/demo")
@@ -141,7 +141,7 @@ func TestDoctorNeverPrintsKey(t *testing.T) {
 		}
 	})
 	t.Run("config file, readable by others", func(t *testing.T) {
-		_, srv := newFakeServers(t, "")
+		_, srv := newFakeServers(t, "OK")
 		isolateEnv(t, srv.URL, srv.URL)
 		t.Setenv("RECALLMEM_TEST_KEY", "")
 		appendConfig(t, "api_key = \""+canary+"\"\n")
@@ -160,7 +160,7 @@ func TestDoctorNeverPrintsKey(t *testing.T) {
 }
 
 func TestDoctorReportsConfigParseError(t *testing.T) {
-	_, srv := newFakeServers(t, "")
+	_, srv := newFakeServers(t, "OK")
 	isolateEnv(t, srv.URL, srv.URL)
 	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "recallmem", "config.toml")
 	if err := os.WriteFile(path, []byte("[llm]\nbase_url = \"x\"\nmodel\n"), 0o600); err != nil {
@@ -169,5 +169,18 @@ func TestDoctorReportsConfigParseError(t *testing.T) {
 	code, out := runDoctor(t, "--cwd", "/work/demo", "--no-llm")
 	if code != 1 || !strings.Contains(out, "✗ config") || !strings.Contains(out, "line 3") {
 		t.Fatalf("exit %d, want a config failure naming line 3:\n%s", code, out)
+	}
+}
+
+func TestDoctorFailsOnEmptyReply(t *testing.T) {
+	_, srv := newFakeServers(t, "")
+	isolateEnv(t, srv.URL, srv.URL)
+
+	code, out := runDoctor(t, "--cwd", "/work/demo")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1:\n%s", code, out)
+	}
+	if !strings.Contains(out, "✗ router: model test-model, HTTP 200 but empty reply (finish_reason=stop)") {
+		t.Fatalf("empty 200 reply should fail the router check:\n%s", out)
 	}
 }

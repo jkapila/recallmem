@@ -60,7 +60,7 @@ func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Serve
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": reply}}},
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": reply}}},
 		})
 	})
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {

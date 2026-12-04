@@ -4,13 +4,88 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
+
+// reasoningNoted makes the llm.reasoning note print once per process.
+var reasoningNoted atomic.Bool
+
+// chatReply is the part of a chat completion the callers read. Reasoning text is
+// never read: it is the model's scratch work, not the answer.
+type chatReply struct {
+	Text             string
+	FinishReason     string
+	CompletionTokens *int
+	ReasoningTokens  *int
+}
+
+// parseReply reads the text, finish_reason and token counts of a chat completion.
+// content may be a string or null; null means no text.
+func parseReply(data []byte) (chatReply, error) {
+	var out struct {
+		Choices []struct {
+			FinishReason *string `json:"finish_reason"`
+			Message      struct {
+				Content *string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			CompletionTokens *int `json:"completion_tokens"`
+			ReasoningTokens  *int `json:"reasoning_tokens"`
+			Details          struct {
+				ReasoningTokens *int `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return chatReply{}, err
+	}
+	var r chatReply
+	if len(out.Choices) > 0 {
+		c := out.Choices[0]
+		if c.Message.Content != nil {
+			r.Text = strings.TrimSpace(*c.Message.Content)
+		}
+		if c.FinishReason != nil {
+			r.FinishReason = *c.FinishReason
+		}
+	}
+	r.CompletionTokens = out.Usage.CompletionTokens
+	r.ReasoningTokens = out.Usage.ReasoningTokens
+	if out.Usage.Details.ReasoningTokens != nil {
+		r.ReasoningTokens = out.Usage.Details.ReasoningTokens
+	}
+	return r, nil
+}
+
+// emptyReplyError names what the model returned instead of text. A reasoning model
+// that ran out of tokens shows finish_reason=length with reasoning tokens.
+func emptyReplyError(r chatReply) error {
+	fr := r.FinishReason
+	if fr == "" {
+		fr = "unknown"
+	}
+	parts := []string{"finish_reason=" + fr}
+	if r.CompletionTokens != nil {
+		parts = append(parts, fmt.Sprintf("%d completion tokens", *r.CompletionTokens))
+	}
+	if r.ReasoningTokens != nil {
+		parts = append(parts, fmt.Sprintf("%d reasoning", *r.ReasoningTokens))
+	}
+	msg := "llm: model returned no text (" + strings.Join(parts, ", ") + ")"
+	if (r.ReasoningTokens != nil && *r.ReasoningTokens > 0) || fr == "length" {
+		msg += `: likely a reasoning model; set llm.reasoning = "off" or raise the reply limit (llm.max_output_tokens or llm.brief_max_output_tokens)`
+	}
+	return errors.New(msg)
+}
 
 // chatComplete sends one system+user exchange to an OpenAI-compatible
 // /chat/completions endpoint and returns the reply text. The input is held to
@@ -30,34 +105,59 @@ func chatComplete(ctx context.Context, cfg Config, system, user string, maxOut i
 			{"role": "system", "content": system},
 			{"role": "user", "content": user},
 		},
-	})
+	}, logw)
 	if err != nil {
 		return "", fmt.Errorf("llm request: %w", err)
 	}
 	if status != http.StatusOK {
 		return "", fmt.Errorf("llm: HTTP %d: %s", status, truncate(string(data), 300))
 	}
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(data, &out); err != nil {
+	r, err := parseReply(data)
+	if err != nil {
 		return "", fmt.Errorf("llm: bad JSON: %w", err)
 	}
-	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
-		return "", fmt.Errorf("llm: empty reply")
+	if r.Text == "" {
+		return "", emptyReplyError(r)
 	}
-	return strings.TrimSpace(out.Choices[0].Message.Content), nil
+	return r.Text, nil
+}
+
+// isOpenRouter reports whether base_url is an OpenRouter endpoint.
+func isOpenRouter(cfg Config) bool {
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai")
+}
+
+// reasoningParam returns the OpenRouter "reasoning" field for llm.reasoning, or nil
+// when nothing should be sent.
+func reasoningParam(cfg Config) map[string]any {
+	if !isOpenRouter(cfg) {
+		return nil
+	}
+	switch cfg.Reasoning {
+	case "off":
+		return map[string]any{"enabled": false}
+	case "low":
+		return map[string]any{"effort": "low"}
+	}
+	return nil
 }
 
 // postChat sends a chat completion request with the configured model added to
 // payload. It returns the HTTP status and body, and an error only when no
 // response arrived.
-func postChat(ctx context.Context, cfg Config, payload map[string]any) (int, []byte, error) {
+func postChat(ctx context.Context, cfg Config, payload map[string]any, logw io.Writer) (int, []byte, error) {
 	payload["model"] = cfg.Model
+	if rp := reasoningParam(cfg); rp != nil {
+		payload["reasoning"] = rp
+	}
+	if cfg.Reasoning != "default" && !isOpenRouter(cfg) && !reasoningNoted.Swap(true) {
+		fmt.Fprintf(logw, "recallmem: note: llm.reasoning = %q is ignored for %s (only openrouter.ai is supported)\n", cfg.Reasoning, cfg.BaseURL)
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return 0, nil, err

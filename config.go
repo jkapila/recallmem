@@ -22,8 +22,9 @@ type Config struct {
 	MaxTokens int    // transcript budget for the summarizer, in tokens
 	// Hard ceilings per LLM call. Input is cut at the end; output is sent as max_tokens.
 	MaxInputTokens       int
-	MaxOutputTokens      int // session summary reply
-	BriefMaxOutputTokens int // project brief reply
+	MaxOutputTokens      int    // session summary reply
+	BriefMaxOutputTokens int    // project brief reply
+	Reasoning            string // "default" sends nothing; "off" or "low" for OpenRouter only
 
 	RemoteProjects []string // engram projects allowed to send transcripts to a remote base_url
 	Redact         bool     // mask secrets and PII; always on for a remote base_url
@@ -118,6 +119,7 @@ func defaultConfig() Config {
 		MaxInputTokens:       8000,
 		MaxOutputTokens:      2000,
 		BriefMaxOutputTokens: 1000,
+		Reasoning:            "default",
 		Redact:               true,
 		BriefSeedCount:       20,
 		Checkpoint:           CheckpointConfig{EveryTools: 40, EveryMinutes: 20, MinNewTokens: 1500, Enabled: true},
@@ -211,6 +213,14 @@ func loadConfig() (Config, error) {
 		cfg.APIKeyEnv = "OPENROUTER_API_KEY"
 	}
 	cfg.APIKey = tbl["llm"]["api_key"]
+	if v, ok := tbl["llm"]["reasoning"]; ok {
+		switch v {
+		case "default", "off", "low":
+			cfg.Reasoning = v
+		default:
+			return cfg, fmt.Errorf("%s: llm.reasoning must be default, off or low", path)
+		}
+	}
 	for key, dst := range positiveInts(&cfg) {
 		section, name, _ := strings.Cut(key, ".")
 		v, ok := tbl[section][name]
