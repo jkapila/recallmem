@@ -94,10 +94,10 @@ func starterInput(root string) (string, []string, error) {
 	return strings.TrimSpace(s), used, nil
 }
 
-// launchStarter starts starter-run for a project that is allowed and has no starter yet.
-// It is recorded only after the job starts, so a failed launch is tried again next session.
+// launchStarter starts starter-run for an allowed project when starterDue says so. The
+// attempt time is recorded after the launch, so the next session waits for the hour.
 func launchStarter(project, cwd string, rec projectRecord, logw io.Writer) {
-	if rec.Starter != "" || len(starterDocs(gitRootOr(cwd))) == 0 {
+	if !starterDue(rec, now()) || len(starterDocs(gitRootOr(cwd))) == 0 {
 		return
 	}
 	logPath, err := summarizeLogPath()
@@ -109,8 +109,8 @@ func launchStarter(project, cwd string, rec projectRecord, logw io.Writer) {
 		fmt.Fprintln(logw, "recallmem inject: starter brief:", err)
 		return
 	}
-	if err := updateProject(project, func(r *projectRecord) { r.Starter = now().UTC().Format(time.RFC3339) }); err != nil {
-		fmt.Fprintln(logw, "recallmem inject: record the starter brief:", err)
+	if err := updateProject(project, func(r *projectRecord) { r.StarterLast = now().UTC().Format(time.RFC3339) }); err != nil {
+		fmt.Fprintln(logw, "recallmem inject: record the starter attempt:", err)
 	}
 }
 
@@ -127,13 +127,15 @@ func runStarter(ctx context.Context, cfg Config, eng *engram, project, cwd strin
 		return fmt.Errorf("starter brief for %s: %w", project, err)
 	}
 	if text == "" {
-		fmt.Fprintf(logw, "recallmem: starter brief for %s skipped: no doc text in %s\n", project, cwd)
-		return nil
+		return fmt.Errorf("no doc text in %s", cwd)
 	}
 	input := "CURRENT BRIEF:\n(none)\n\nPROJECT DOCUMENTS (from the repository; there are no session summaries yet):\n" + text
 	brief, err := writeBrief(ctx, cfg, eng, project, cwd, input, logw)
 	if err != nil {
 		return fmt.Errorf("starter brief for %s: %w", project, err)
+	}
+	if err := updateProject(project, func(r *projectRecord) { r.Starter = now().UTC().Format(time.RFC3339) }); err != nil {
+		fmt.Fprintln(logw, "recallmem: starter brief for", project, "saved but not recorded:", err)
 	}
 	fmt.Fprintf(logw, "recallmem: starter brief for %s saved from %s (%d bytes)\n", project, strings.Join(files, ", "), len(brief))
 	return nil
@@ -163,6 +165,13 @@ func cmdStarterRun(args []string, stderr io.Writer) int {
 	defer cancel()
 	if err := runStarter(ctx, cfg, newEngram(10*time.Second), *project, *cwd, stderr); err != nil {
 		fmt.Fprintln(stderr, "recallmem starter-run:", err)
+		// Recorded, so a later session retries it (see starterDue).
+		if rerr := updateProject(*project, func(r *projectRecord) {
+			r.StarterTries++
+			r.StarterLast = now().UTC().Format(time.RFC3339)
+		}); rerr != nil {
+			fmt.Fprintln(stderr, "recallmem starter-run: record the failure:", rerr)
+		}
 		return 1
 	}
 	return 0

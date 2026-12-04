@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 )
 
 // First session in a project. When engram has no memory for a project, inject says
@@ -36,7 +37,25 @@ const (
 type projectRecord struct {
 	Asked    string `json:"asked,omitempty"`    // date of the last ask, YYYY-MM-DD
 	Decision string `json:"decision,omitempty"` // "allowed" or "denied", set by allow or deny
-	Starter  string `json:"starter,omitempty"`  // RFC 3339 time the starter brief job was started
+	Starter  string `json:"starter,omitempty"`  // RFC 3339 time the starter brief was saved
+	// Failed starter attempts, and the time of the last attempt or failure. A failure is
+	// retried by a later session, at most once an hour and starterMaxTries times in all.
+	StarterTries int    `json:"starter_tries,omitempty"`
+	StarterLast  string `json:"starter_last,omitempty"`
+}
+
+const (
+	starterMaxTries   = 3
+	starterRetryEvery = time.Hour
+)
+
+// starterDue reports whether a starter brief should be (re)started at time at.
+func starterDue(rec projectRecord, at time.Time) bool {
+	if rec.Starter != "" || rec.StarterTries >= starterMaxTries {
+		return false
+	}
+	last, err := time.Parse(time.RFC3339, rec.StarterLast)
+	return err != nil || at.Sub(last) >= starterRetryEvery
 }
 
 // projectStates maps a project name to its record.

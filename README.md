@@ -261,7 +261,8 @@ lists the projects that were asked and are still undecided.
 For an allowed project (local, or remote and listed), inject also starts a starter brief once, in the background. It reads
 `README.md`, `AGENTS.md` and `CLAUDE.md` at the git root (or the working directory without one), up to 8000 bytes in all,
 removes `<private>` spans, redacts the text like a summary, and saves it as the first project brief. Later summaries merge
-into it. A project with none of those files gets no starter brief.
+into it. A project with none of those files gets no starter brief. If the brief fails (an LLM timeout or refusal), the
+next session retries it, at most once an hour and three times in all; the brief is recorded as done only when it is saved.
 
 `privacy.auto_allow_new = true` skips the question and lists the new project at once. The block says so and how to undo it
 (`recallmem deny <project>`, and remove the name from `remote_projects`). This weakens the privacy gate, so use it only if

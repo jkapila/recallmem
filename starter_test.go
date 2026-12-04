@@ -214,10 +214,86 @@ func TestInjectStartsStarterOncePerProject(t *testing.T) {
 					t.Fatalf("launched %q, want %q", got, want)
 				}
 				m, err := loadProjects(projectsFile(t))
-				if err != nil || m["demo"].Starter == "" {
-					t.Fatalf("starter not recorded: %+v %v", m, err)
+				if err != nil || m["demo"].StarterLast == "" {
+					t.Fatalf("starter attempt not recorded: %+v %v", m, err)
 				}
 			}
 		})
+	}
+}
+
+// A failed starter is recorded and retried by a later session, at most once an hour
+// and three times in all. A saved one is done.
+func TestStarterRetriesFailuresHourlyUpToThree(t *testing.T) {
+	fake, srv := newFakeServers(t, validSummary)
+	fake.llmStatus = http.StatusInternalServerError // every LLM call fails
+	isolateEnv(t, srv.URL, srv.URL)
+	dir := writeDocs(t, map[string]string{"README.md": "# Demo\n"})
+	cur := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	oldNow := now
+	now = func() time.Time { return cur }
+	t.Cleanup(func() { now = oldNow })
+	var launched int
+	old := startStarter
+	startStarter = func([]string, string) error { launched++; return nil }
+	t.Cleanup(func() { startStarter = old })
+	job := func() {
+		var errOut bytes.Buffer
+		if code := cmdStarterRun([]string{"--project", "demo", "--cwd", dir}, &errOut); code == 0 {
+			t.Fatalf("starter succeeded with the LLM down: %s", errOut.String())
+		}
+	}
+	steps := []struct {
+		at         time.Duration
+		wantLaunch int // total launches after the inject at this time
+	}{
+		{0, 1},
+		{30 * time.Minute, 1}, // within the hour: no retry
+		{time.Hour, 2},
+		{2 * time.Hour, 3},
+		{5 * time.Hour, 3}, // three tries used: no more
+	}
+	for _, s := range steps {
+		cur = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC).Add(s.at)
+		before := launched
+		injectOut(t, dir)
+		if launched != s.wantLaunch {
+			t.Fatalf("at +%s: launches = %d, want %d", s.at, launched, s.wantLaunch)
+		}
+		if launched > before {
+			job() // the detached job runs once per launch
+		}
+	}
+	m, _ := loadProjects(projectsFile(t))
+	if m["demo"].StarterTries != 3 || m["demo"].Starter != "" {
+		t.Fatalf("record = %+v, want 3 tries and no saved starter", m["demo"])
+	}
+}
+
+func TestStarterSuccessIsDoneAndNotRetried(t *testing.T) {
+	fake, srv := newFakeServers(t, validSummary)
+	isolateEnv(t, srv.URL, srv.URL)
+	dir := writeDocs(t, map[string]string{"README.md": "# Demo\n"})
+	cur := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	oldNow := now
+	now = func() time.Time { return cur }
+	t.Cleanup(func() { now = oldNow })
+	var launched int
+	old := startStarter
+	startStarter = func([]string, string) error { launched++; return nil }
+	t.Cleanup(func() { startStarter = old })
+	injectOut(t, dir)
+	var errOut bytes.Buffer
+	if code := cmdStarterRun([]string{"--project", "demo", "--cwd", dir}, &errOut); code != 0 {
+		t.Fatalf("starter-run = %d: %s", code, errOut.String())
+	}
+	m, _ := loadProjects(projectsFile(t))
+	if m["demo"].Starter == "" || m["demo"].StarterTries != 0 {
+		t.Fatalf("record = %+v, want a saved starter", m["demo"])
+	}
+	cur = cur.Add(5 * time.Hour)
+	injectOut(t, dir)
+	if launched != 1 || len(fake.briefBodies) != 1 {
+		t.Fatalf("launches = %d, brief calls = %d; a saved starter must not run again", launched, len(fake.briefBodies))
 	}
 }
