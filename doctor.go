@@ -191,8 +191,8 @@ func checkHooks(r *doctorReport) {
 			r.line("!", fmt.Sprintf("hooks %s: %s is not valid JSON: %v", h.agent, h.path, err))
 			continue
 		}
-		inject := slices.ContainsFunc(cmds, func(c string) bool { return strings.Contains(c, "recallmem inject") })
-		summarize := slices.ContainsFunc(cmds, func(c string) bool { return strings.Contains(c, "recallmem summarize") })
+		inject := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "inject") })
+		summarize := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "summarize") })
 		if inject && summarize {
 			r.line("✓", fmt.Sprintf("hooks %s: inject and summarize registered in %s", h.agent, h.path))
 		} else {

@@ -387,3 +387,15 @@ func TestHooksBadUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRecallMemCmdAcceptsQuotedPath(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		`"/opt/New Dir/recallmem" inject --agent codex`:         true,
+		`/home/u/.local/bin/recallmem summarize --agent claude`: true,
+		`/usr/bin/other inject --agent codex`:                   false,
+	} {
+		if got := isRecallMemCmd(cmd, "inject") || isRecallMemCmd(cmd, "summarize"); got != want {
+			t.Errorf("isRecallMemCmd(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}

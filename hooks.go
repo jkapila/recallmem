@@ -66,11 +66,16 @@ func hookCommand(sub, agent string) (string, error) {
 	return exe + " " + sub + " --agent " + agent, nil
 }
 
+// isRecallMemCmd reports whether a hook command runs the recallmem subcommand sub.
+// The binary may have a path, a suffix or quotes, so only "recallmem" anywhere in
+// the command and " sub " after it are checked.
+func isRecallMemCmd(cmd, sub string) bool {
+	return strings.Contains(cmd, "recallmem") && strings.Contains(cmd, " "+sub+" ")
+}
+
 // isOurs reports whether a hook command is RecallMem's entry for sub and agent.
-// The binary may be named with a path or a suffix, so only "recallmem" anywhere
-// in the command and the subcommand with its agent flag are checked.
 func isOurs(cmd, sub, agent string) bool {
-	return strings.Contains(cmd, "recallmem") && strings.Contains(cmd, " "+sub+" --agent "+agent)
+	return isRecallMemCmd(cmd, sub) && strings.Contains(cmd, " --agent "+agent)
 }
 
 // readHookDoc parses a hooks file. A missing file is an empty object. Anything
