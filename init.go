@@ -32,7 +32,7 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var agents multiFlag
-	flags.Var(&agents, "agent", "install the hooks for this agent, claude or codex (repeat for both)")
+	flags.Var(&agents, "agent", "install the hooks for this agent: claude, codex or antigravity (repeat the flag for each)")
 	seed := flags.Int("seed", 0, "build the brief for this folder's project from the last N session summaries")
 	dry := flags.Bool("dry-run", false, "print what each step would do and write nothing")
 	if err := flags.Parse(args); err != nil {

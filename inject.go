@@ -44,6 +44,12 @@ func cmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := writeLastInject(*agent, out); err != nil {
 		fmt.Fprintln(stderr, "recallmem inject: last-inject file:", err)
 	}
+	if *agent == agentAntigravity {
+		// Antigravity has no SessionEnd, so the session-start sweep summarizes what finished.
+		fmt.Fprint(stdout, injectJSON(out))
+		launchSweep(h.CWD, stderr)
+		return 0
+	}
 	fmt.Fprint(stdout, out)
 	return 0
 }

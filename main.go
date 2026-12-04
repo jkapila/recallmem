@@ -9,17 +9,18 @@ import (
 )
 
 const usage = `usage:
-  recallmem summarize --agent claude|codex   (hook: SessionEnd; reads hook JSON on stdin)
-  recallmem inject    --agent claude|codex   (hook: SessionStart; prints context to stdout)
+  recallmem summarize --agent claude|codex|antigravity   (hook: SessionEnd; reads hook JSON on stdin)
+  recallmem inject    --agent claude|codex|antigravity   (hook: SessionStart; prints context to stdout)
   recallmem show      [--cwd DIR]            (prints what inject would print, for humans)
-  recallmem init [--agent claude|codex ...] [--seed N] [--dry-run]  (config if missing, hooks, doctor, optional seed)
-  recallmem checkpoint --agent claude|codex  (hook: Stop; starts a rolling summary when a threshold is reached)
+  recallmem init [--agent claude|codex|antigravity ...] [--seed N] [--dry-run]  (config if missing, hooks, doctor, optional seed)
+  recallmem checkpoint --agent claude|codex|antigravity  (hook: Stop; starts a rolling summary when a threshold is reached)
   recallmem summarize-run ...                 (internal: run detached by summarize or checkpoint)
   recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
   recallmem brief     [--cwd DIR] [--seed]    (prints the project brief; --seed builds one from past summaries)
   recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
   recallmem retry [--project P] [--dry-run]  (runs again the sessions whose last attempt failed)
-  recallmem hooks install|uninstall|status --agent claude|codex [--dry-run]  (registers the SessionStart/SessionEnd hooks)
+  recallmem sweep --agent antigravity --cwd DIR  (internal: summarizes finished Antigravity conversations; started by inject)
+  recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]  (registers the SessionStart/SessionEnd hooks)
 `
 
 func main() {
@@ -43,7 +44,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "init":
 		return cmdInit(args[1:], stdout, stderr)
 	case "checkpoint":
-		return cmdCheckpoint(args[1:], stdin, stderr)
+		return cmdCheckpoint(args[1:], stdin, stdout, stderr)
 	case "inject":
 		return cmdInject(args[1:], stdin, stdout, stderr)
 	case "show":
@@ -56,6 +57,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdRedactCheck(args[1:], stdout, stderr)
 	case "retry":
 		return cmdRetry(args[1:], stdout, stderr)
+	case "sweep":
+		return cmdSweep(args[1:], stderr)
 	case "hooks":
 		return cmdHooks(args[1:], stdout, stderr)
 	}

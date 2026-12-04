@@ -26,6 +26,8 @@ func parseTranscript(agent string, r io.Reader) ([]Turn, error) {
 		return parseClaude(r)
 	case agentCodex:
 		return parseCodex(r)
+	case agentAntigravity:
+		return parseAntigravity(r)
 	}
 	return nil, fmt.Errorf("unknown agent %q", agent)
 }
@@ -165,6 +167,8 @@ func transcriptPath(agent string, h hookInput) (string, error) {
 		return "", err
 	}
 	switch agent {
+	case agentAntigravity:
+		return antigravityTranscript(h.SessionID)
 	case agentClaude:
 		return filepath.Join(home, ".claude", "projects", claudeProjectDir(h.CWD), h.SessionID+".jsonl"), nil
 	case agentCodex:

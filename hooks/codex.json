@@ -4,21 +4,44 @@
       {
         "matcher": "startup|resume|clear",
         "hooks": [
-          { "type": "command", "command": "/abs/path/recallmem inject --agent codex", "timeout": 10 }
+          {
+            "type": "command",
+            "command": "/abs/path/recallmem inject --agent codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/abs/path/recallmem checkpoint --agent codex",
+            "timeout": 5
+          }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "/abs/path/recallmem checkpoint --agent codex", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "/abs/path/recallmem checkpoint --agent codex",
+            "timeout": 5
+          }
         ]
       }
     ],
     "SessionEnd": [
       {
         "hooks": [
-          { "type": "command", "command": "/abs/path/recallmem summarize --agent codex", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "/abs/path/recallmem summarize --agent codex",
+            "timeout": 5
+          }
         ]
       }
     ]

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -69,6 +68,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	checkPrivacy(r, cfg, project, perr == nil)
 	checkHooks(r)
+	checkSweep(r, *cwd)
 	checkRuns(r)
 
 	if r.failed {
@@ -186,72 +186,67 @@ func checkPrivacy(r *doctorReport, cfg Config, project string, projectKnown bool
 	}
 }
 
-// checkHooks reads the three agents' hook files and reports whether the inject
-// and summarize commands are registered. It never writes.
+// checkHooks reads each agent's hook file (read only) and reports which of RecallMem's
+// hooks are registered there.
 func checkHooks(r *doctorReport) {
-	home, err := os.UserHomeDir()
+	for _, agent := range agentNames {
+		path, err := hookFile(agent)
+		if err != nil {
+			r.line("!", "hooks "+agent+": "+err.Error())
+			continue
+		}
+		root, _, existed, err := readHookDoc(path)
+		if err != nil {
+			r.line("!", fmt.Sprintf("hooks %s: %v", agent, err))
+			continue
+		}
+		if !existed {
+			r.line("!", fmt.Sprintf("hooks %s: not installed (cannot read %s)", agent, path))
+			continue
+		}
+		installed := installedEvents(root, agent)
+		var have, missing []string
+		for i, spec := range hookSpecs[agent] {
+			if installed[i] {
+				have = append(have, spec.event)
+			} else {
+				missing = append(missing, spec.event)
+			}
+		}
+		if len(missing) == 0 {
+			r.line("✓", fmt.Sprintf("hooks %s: %s registered in %s", agent, strings.Join(have, ", "), path))
+		} else {
+			r.line("!", fmt.Sprintf("hooks %s: not installed for %s in %s", agent, strings.Join(missing, ", "), path))
+		}
+	}
+}
+
+// checkSweep shows when the Antigravity sweep last ran for this folder. It is only
+// reported when Antigravity's data folder exists.
+func checkSweep(r *doctorReport, cwd string) {
+	root, err := antigravityDir()
 	if err != nil {
-		r.line("!", "hooks: "+err.Error())
 		return
 	}
-	for _, h := range []struct{ agent, path string }{
-		{agentClaude, filepath.Join(home, ".claude", "settings.json")},
-		{agentCodex, filepath.Join(home, ".codex", "hooks.json")},
-		{"antigravity", filepath.Join(home, ".gemini", "config", "hooks.json")},
-	} {
-		data, err := os.ReadFile(h.path)
-		if err != nil {
-			r.line("!", fmt.Sprintf("hooks %s: not installed (cannot read %s)", h.agent, h.path))
-			continue
-		}
-		cmds, err := hookCommands(data)
-		if err != nil {
-			r.line("!", fmt.Sprintf("hooks %s: %s is not valid JSON: %v", h.agent, h.path, err))
-			continue
-		}
-		inject := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "inject") })
-		summarize := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "summarize") })
-		checkpoint := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "checkpoint") })
-		if inject && summarize && checkpoint {
-			r.line("✓", fmt.Sprintf("hooks %s: inject, checkpoint and summarize registered in %s", h.agent, h.path))
-		} else {
-			r.line("!", fmt.Sprintf("hooks %s: not installed (inject: %s, checkpoint: %s, summarize: %s) in %s", h.agent, yesNo(inject), yesNo(checkpoint), yesNo(summarize), h.path))
-		}
+	if _, err := os.Stat(root); err != nil {
+		return
 	}
-}
-
-// hookCommands returns every "command" string in a hooks JSON file, whatever its nesting.
-func hookCommands(data []byte) ([]string, error) {
-	var doc any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, err
+	sp, err := statePath()
+	if err != nil {
+		return
 	}
-	var out []string
-	var walk func(v any)
-	walk = func(v any) {
-		switch t := v.(type) {
-		case map[string]any:
-			for k, val := range t {
-				if s, ok := val.(string); ok && k == "command" {
-					out = append(out, s)
-				}
-				walk(val)
-			}
-		case []any:
-			for _, val := range t {
-				walk(val)
-			}
-		}
+	marks, err := loadWatermarks(filepath.Join(filepath.Dir(sp), "sweep.json"))
+	if err != nil {
+		r.line("!", "sweep antigravity: "+err.Error())
+		return
 	}
-	walk(doc)
-	return out, nil
-}
-
-func yesNo(b bool) string {
-	if b {
-		return "yes"
+	s, ok := marks[cwd]
+	if !ok {
+		r.line("!", "sweep antigravity: has not run for "+cwd)
+		return
 	}
-	return "no"
+	cut, _ := time.Parse(time.RFC3339Nano, s)
+	r.line("✓", fmt.Sprintf("sweep antigravity: last run for %s, cut-off %s", cwd, cut.Local().Format("2006-01-02 15:04:05")))
 }
 
 // checkRuns shows the last summarize runs, how many sessions are done, and the last-inject files.

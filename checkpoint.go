@@ -238,12 +238,16 @@ func summarizeLogPath() (string, error) {
 
 // cmdCheckpoint is the Stop hook. It returns at once: it either does nothing or
 // starts summarize-run --mode checkpoint detached.
-func cmdCheckpoint(args []string, stdin io.Reader, stderr io.Writer) int {
+func cmdCheckpoint(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("checkpoint", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	agent := fs.String("agent", "", "claude or codex")
+	agent := fs.String("agent", "", "claude, codex or antigravity")
 	if fs.Parse(args) != nil {
 		return 0
+	}
+	if *agent == agentAntigravity {
+		// Antigravity expects a JSON object back from every hook, so the reply is {} whatever happens.
+		defer fmt.Fprint(stdout, "{}")
 	}
 	if err := validAgent(*agent); err != nil {
 		fmt.Fprintln(stderr, "recallmem checkpoint:", err)

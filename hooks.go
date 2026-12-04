@@ -35,6 +35,11 @@ var hookSpecs = map[string][]hookSpec{
 		{"Stop", "checkpoint", "", 5},
 		{"SessionEnd", "summarize", "", 5},
 	},
+	agentAntigravity: {
+		{"SessionStart", "inject", "", 10},
+		{"Stop", "checkpoint", "", 5},
+		{"PostToolUse", "checkpoint", "*", 5},
+	},
 }
 
 // hookExecutable is os.Executable. It is a variable so a test can give a path with spaces.
@@ -45,6 +50,9 @@ const codexConfigLine = `Optional: set enabled = false under [plugins."engram@en
 
 // hookFile is the agent's hooks file under the home directory.
 func hookFile(agent string) (string, error) {
+	if agent == agentAntigravity {
+		return antigravityHookFile()
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -138,6 +146,9 @@ func hooksObject(root map[string]any) (map[string]any, error) {
 // installHooks adds RecallMem's entries that are missing and updates a stale command path.
 // It reports whether root changed.
 func installHooks(root map[string]any, agent string) (bool, error) {
+	if agent == agentAntigravity {
+		return installAntigravity(root)
+	}
 	hooks, err := hooksObject(root)
 	if err != nil {
 		return false, err
@@ -192,6 +203,9 @@ func installHooks(root map[string]any, agent string) (bool, error) {
 // an event array left empty is dropped, and the "hooks" key goes when it is empty.
 // It reports whether root changed.
 func uninstallHooks(root map[string]any, agent string) (bool, error) {
+	if agent == agentAntigravity {
+		return uninstallAntigravity(root)
+	}
 	if _, ok := root["hooks"]; !ok {
 		return false, nil
 	}
@@ -255,6 +269,9 @@ func uninstallHooks(root map[string]any, agent string) (bool, error) {
 
 // installedEvents reports, for each spec of agent, whether RecallMem's entry is in root.
 func installedEvents(root map[string]any, agent string) []bool {
+	if agent == agentAntigravity {
+		return installedAntigravity(root)
+	}
 	hooks, _ := root["hooks"].(map[string]any)
 	out := make([]bool, len(hookSpecs[agent]))
 	for i, spec := range hookSpecs[agent] {
@@ -322,7 +339,7 @@ func writeHookDoc(path string, data, orig []byte, existed bool) error {
 
 // cmdHooks installs, removes or reports RecallMem's hook entries for one agent.
 func cmdHooks(args []string, stdout, stderr io.Writer) int {
-	const usageLine = "usage: recallmem hooks install|uninstall|status --agent claude|codex [--dry-run]"
+	const usageLine = "usage: recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]"
 	if len(args) == 0 || !slices.Contains([]string{"install", "uninstall", "status"}, args[0]) {
 		fmt.Fprintln(stderr, usageLine)
 		return 2
@@ -330,7 +347,7 @@ func cmdHooks(args []string, stdout, stderr io.Writer) int {
 	action := args[0]
 	fs := flag.NewFlagSet("hooks "+action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	agent := fs.String("agent", "", "claude or codex")
+	agent := fs.String("agent", "", "claude, codex or antigravity")
 	dry := fs.Bool("dry-run", false, "print the resulting JSON and write nothing")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
