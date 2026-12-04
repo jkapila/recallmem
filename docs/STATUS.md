@@ -70,3 +70,19 @@ Public or private: keep it private while using it daily for 2-4 weeks with ratin
 ## Roadmap note: hooks vs MCP
 
 Hooks stay the core: memory must arrive without the agent asking, and writing memory must cost the agent nothing. Do not build a memory-search MCP: engram (and any future store) already has one. Add a small MCP server only with the code map (phase 4), for on-demand lookups an agent asks for (where is X defined, what changed in file Y); offer the same queries as CLI commands first, since every target agent can run shell commands.
+
+## Gaps before RecallMem is usable beyond this machine (roadmap)
+
+Order to follow: use it daily, add canary and off switch, pause agentmemory for the on/off test (paused 2026-12-04; restore notes in ~/.agentmemory-pause-2026-12-04.md), then close these gaps and go public.
+
+| Gap | Why it matters to someone else |
+|---|---|
+| Files store (no engram needed), behind the store interface | Biggest barrier: people will not adopt engram to try it |
+| Prebuilt binaries (Linux, macOS, Windows) plus `go install` | No Go toolchain needed |
+| Three-command quickstart: install, `recallmem init --agent X`, start a session | The README is thorough but long |
+| Easy no-remote setup (local llama.cpp is already the default) | Privacy-minded users send nothing anywhere |
+| Clean uninstall and `recallmem export` | Easy to leave; the data is theirs |
+| Tested on macOS and native Windows | Only Linux and WSL have been run |
+| Measuring plan shipped (canary, off switch, `rate`, version stamp) | Shows it helps; that is what makes people try it |
+| Git history rewrite (drop the committed binary), then version tags | Clean first push |
+| Doctor: show the Antigravity sweep line only for folders AGY has used | Today it warns "has not run" in folders AGY never opened |
