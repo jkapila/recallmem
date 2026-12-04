@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -58,14 +60,44 @@ func newestBrief(obs []observation) string {
 	return ""
 }
 
-// currentBrief reads the project's brief from engram. Engram's type filter does
-// not work, so the type is matched here.
+// currentBrief reads the project's brief from engram, or from the local copy
+// when engram has none in its newest rows. Engram's type filter does not work,
+// so the type is matched here.
 func currentBrief(eng *engram, project string) (string, error) {
 	obs, err := eng.recentObservations(project, recentFetchLimit)
 	if err != nil {
 		return "", err
 	}
-	return newestBrief(obs), nil
+	return briefFromObs(obs, project)
+}
+
+// briefFromObs returns the newest brief in obs, falling back to the local copy.
+// Engram reads only its newest rows, so an older brief can be missing from obs.
+func briefFromObs(obs []observation, project string) (string, error) {
+	if b := newestBrief(obs); b != "" {
+		return b, nil
+	}
+	return readLocalBrief(project)
+}
+
+// briefFile is the local copy of a project's brief, in the state directory.
+// The project name is kept to one file name: separators become underscores.
+func briefFile(project string) (string, error) {
+	name := strings.NewReplacer("/", "_", `\`, "_").Replace(project)
+	return userDir("XDG_STATE_HOME", filepath.Join(".local", "state"), "recallmem", "brief-"+name+".md")
+}
+
+// readLocalBrief returns the local copy of the brief, or "" when there is none.
+func readLocalBrief(project string) (string, error) {
+	path, err := briefFile(project)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return strings.TrimSpace(string(data)), err
 }
 
 // cleanBrief checks that the model returned a brief and caps it at briefBytes,
@@ -100,20 +132,32 @@ func redactForLLM(cfg Config, text string) (string, []string, error) {
 	return text, hits, nil
 }
 
-// saveBrief upserts the project brief. Engram keeps one row per project and topic key.
+// saveBrief upserts the project brief in engram, then writes the local copy.
+// Engram keeps one row per project and topic key. The local copy lets a later
+// merge recover the brief when engram's newest rows no longer include it.
 func saveBrief(eng *engram, project, cwd, content string) error {
 	sid := briefSessionID(project)
 	if err := eng.registerSession(sid, project, cwd); err != nil {
 		return err
 	}
-	return eng.postJSON("/observations", map[string]any{
+	if err := eng.postJSON("/observations", map[string]any{
 		"session_id": sid,
 		"type":       briefType,
 		"title":      "Project brief: " + project,
 		"content":    content,
 		"project":    project,
 		"topic_key":  "recallmem/project/" + project,
-	})
+	}); err != nil {
+		return err
+	}
+	path, err := briefFile(project)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content+"\n"), 0o600)
 }
 
 // writeBrief runs the brief LLM call on input, then saves the result. It returns
@@ -158,8 +202,15 @@ func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string
 	if err != nil {
 		return "", err
 	}
+	cur, err := briefFromObs(obs, project)
+	if err != nil {
+		return "", err
+	}
+	if cur == "" {
+		cur = "(none)"
+	}
 	var b strings.Builder
-	b.WriteString("CURRENT BRIEF:\n(none)\n\nSESSION SUMMARIES, newest first:\n")
+	b.WriteString("CURRENT BRIEF:\n" + cur + "\n\nSESSION SUMMARIES, newest first:\n")
 	n := 0
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {

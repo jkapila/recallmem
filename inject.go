@@ -95,6 +95,12 @@ func buildInject(eng *engram, cwd string) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
+	// Engram may have lost the brief (it reads only its newest rows); the local copy fills in.
+	if newestBrief(obs) == "" {
+		if b, _ := readLocalBrief(project); b != "" {
+			obs = append([]observation{{Type: briefType, Content: b}}, obs...)
+		}
+	}
 	out, dropped := renderInject(obs)
 	return out, dropped, nil
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -262,5 +264,64 @@ func TestBriefTitlesStayOutOfRecentMemory(t *testing.T) {
 	out, _ := renderInject(obs)
 	if strings.Contains(out, "[project_brief]") || strings.Contains(out, "Project brief: demo") {
 		t.Fatalf("brief title leaked into the output: %q", out)
+	}
+}
+
+func TestLocalBriefUsedWhenEngramHasNone(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+	fake.recent = demoRows() // newest rows have no brief, as when engram reads only its newest 200
+	isolateEnv(t, srv.URL, srv.URL)
+	path, err := briefFile("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("## Overall goal\nOLD LOCAL BRIEF\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fake.briefReply = "## Overall goal\nMerged brief.\n"
+	runSummarize(t, "s-1", claudeTranscript(t, "prompt"))
+
+	fake.mu.Lock()
+	if len(fake.briefBodies) != 1 {
+		t.Fatalf("brief calls = %d, want 1", len(fake.briefBodies))
+	}
+	input := userContent(t, fake.briefBodies[0])
+	fake.mu.Unlock()
+	if !strings.Contains(input, "OLD LOCAL BRIEF") {
+		t.Fatalf("merge prompt lacks the local brief: %q", input)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(saved)) != strings.TrimSpace(fake.briefReply) {
+		t.Fatalf("local copy = %q, want the new brief", saved)
+	}
+}
+
+func TestInjectUsesLocalBriefWhenEngramHasNone(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.recent = demoRows()
+	isolateEnv(t, srv.URL, srv.URL)
+	path, err := briefFile("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("## Overall goal\nLOCAL INJECT BRIEF\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"show", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("show = %d, stderr=%s", code, errOut.String())
+	}
+	if !strings.HasPrefix(out.String(), "## Project brief\n## Overall goal\nLOCAL INJECT BRIEF\n") {
+		t.Fatalf("show lacks the local brief first: %q", out.String())
 	}
 }
