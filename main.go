@@ -20,6 +20,7 @@ const usage = `usage:
   recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
   recallmem retry [--project P] [--dry-run]  (runs again the sessions whose last attempt failed)
   recallmem sweep --agent antigravity --cwd DIR  (internal: summarizes finished Antigravity conversations; started by inject)
+  recallmem starter-run --project P --cwd DIR   (internal: builds a first brief from the repo docs; started by inject)
   recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]  (registers the SessionStart/SessionEnd hooks)
 `
 

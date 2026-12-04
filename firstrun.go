@@ -126,18 +126,24 @@ func firstRunText(project, cwd string, cfg Config, mode firstRunMode, logw io.Wr
 	if m[project].Decision == decisionDenied {
 		return "", nil
 	}
-	if cfg.isLocal() {
-		return firstRunLocal(project), nil
-	}
 	host := endpointHost(cfg.BaseURL)
-	if slices.Contains(cfg.RemoteProjects, project) {
-		return firstRunAllowed(project, host), nil
-	}
-	text := firstRunAsk(project, host)
-	if mode == firstRunAct {
-		if err := updateProject(project, func(r *projectRecord) { r.Asked = now().Format(dateLayout) }); err != nil {
-			fmt.Fprintf(logw, "recallmem inject: record the ask for %s: %v\n", project, err)
+	var text string
+	switch {
+	case cfg.isLocal():
+		text = firstRunLocal(project)
+	case slices.Contains(cfg.RemoteProjects, project):
+		text = firstRunAllowed(project, host)
+	default:
+		text = firstRunAsk(project, host)
+		if mode == firstRunAct {
+			if err := updateProject(project, func(r *projectRecord) { r.Asked = now().Format(dateLayout) }); err != nil {
+				fmt.Fprintf(logw, "recallmem inject: record the ask for %s: %v\n", project, err)
+			}
 		}
+		return text, nil
+	}
+	if mode == firstRunAct {
+		launchStarter(project, cwd, m[project], logw)
 	}
 	return text, nil
 }

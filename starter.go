@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The starter brief gives a new, allowed project a first brief built from its own docs,
+// so the first summary has something to merge into. inject starts `starter-run` detached,
+// once per project, and the run saves the brief the same way a summary does.
+
+// starterBytes caps the doc text sent to the brief model, across all files.
+const starterBytes = 8000
+
+// starterDocNames are read in this order, from the git root.
+var starterDocNames = []string{"README.md", "AGENTS.md", "CLAUDE.md"}
+
+// startStarter starts starter-run detached. A variable so tests can stub the launch.
+var startStarter = startDetached
+
+// gitRootOr walks up from cwd to the folder that holds .git (a folder or, for a worktree,
+// a file). Without one it returns cwd. It does not run git.
+func gitRootOr(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	dir := filepath.Clean(cwd)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return cwd
+		}
+		dir = parent
+	}
+}
+
+// starterDocs lists the doc files that exist in root, in starterDocNames order.
+func starterDocs(root string) []string {
+	if root == "" {
+		return nil
+	}
+	var out []string
+	for _, name := range starterDocNames {
+		if fi, err := os.Stat(filepath.Join(root, name)); err == nil && fi.Mode().IsRegular() {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// starterInput reads the docs in root into one text of at most starterBytes, cut at a
+// line. <private> spans are removed from each file first, as they are from transcripts.
+// It returns the text and the names of the files read.
+func starterInput(root string) (string, []string, error) {
+	var b strings.Builder
+	var used []string
+	for _, name := range starterDocs(root) {
+		if b.Len() >= starterBytes {
+			break
+		}
+		f, err := os.Open(filepath.Join(root, name))
+		if err != nil {
+			return "", nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(f, starterBytes))
+		f.Close()
+		if err != nil {
+			return "", nil, err
+		}
+		text := strings.TrimSpace(privateRe.ReplaceAllString(string(data), ""))
+		if text == "" {
+			continue
+		}
+		b.WriteString("### " + name + "\n" + text + "\n\n")
+		used = append(used, name)
+	}
+	s := b.String()
+	if len(s) > starterBytes {
+		s = truncateBytes(s, starterBytes)
+		if i := strings.LastIndex(s, "\n"); i > 0 {
+			s = s[:i]
+		}
+	}
+	return strings.TrimSpace(s), used, nil
+}
+
+// launchStarter starts starter-run for a project that is allowed and has no starter yet.
+// It is recorded only after the job starts, so a failed launch is tried again next session.
+func launchStarter(project, cwd string, rec projectRecord, logw io.Writer) {
+	if rec.Starter != "" || len(starterDocs(gitRootOr(cwd))) == 0 {
+		return
+	}
+	logPath, err := summarizeLogPath()
+	if err != nil {
+		fmt.Fprintln(logw, "recallmem inject: starter brief:", err)
+		return
+	}
+	if err := startStarter([]string{"starter-run", "--project", project, "--cwd", cwd}, logPath); err != nil {
+		fmt.Fprintln(logw, "recallmem inject: starter brief:", err)
+		return
+	}
+	if err := updateProject(project, func(r *projectRecord) { r.Starter = now().UTC().Format(time.RFC3339) }); err != nil {
+		fmt.Fprintln(logw, "recallmem inject: record the starter brief:", err)
+	}
+}
+
+// runStarter builds the starter brief for project from the docs at the git root of cwd.
+// It runs the same privacy policy as the brief: a remote endpoint needs the project in
+// privacy.remote_projects, and writeBrief redacts the text (failing closed on an unterminated PEM key).
+func runStarter(ctx context.Context, cfg Config, eng *engram, project, cwd string, logw io.Writer) error {
+	if !cfg.isLocal() && !slices.Contains(cfg.RemoteProjects, project) {
+		fmt.Fprintf(logw, "recallmem: starter brief for %s skipped: remote base_url and project is not in privacy.remote_projects\n", project)
+		return nil
+	}
+	text, files, err := starterInput(gitRootOr(cwd))
+	if err != nil {
+		return fmt.Errorf("starter brief for %s: %w", project, err)
+	}
+	if text == "" {
+		fmt.Fprintf(logw, "recallmem: starter brief for %s skipped: no doc text in %s\n", project, cwd)
+		return nil
+	}
+	input := "CURRENT BRIEF:\n(none)\n\nPROJECT DOCUMENTS (from the repository; there are no session summaries yet):\n" + text
+	brief, err := writeBrief(ctx, cfg, eng, project, cwd, input, logw)
+	if err != nil {
+		return fmt.Errorf("starter brief for %s: %w", project, err)
+	}
+	fmt.Fprintf(logw, "recallmem: starter brief for %s saved from %s (%d bytes)\n", project, strings.Join(files, ", "), len(brief))
+	return nil
+}
+
+// cmdStarterRun is the detached run that inject starts for a new project.
+func cmdStarterRun(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("starter-run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	project := fs.String("project", "", "engram project to brief")
+	cwd := fs.String("cwd", "", "working directory; its git root holds the docs")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *project == "" {
+		fmt.Fprintln(stderr, "recallmem starter-run: --project is required")
+		return 2
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintln(stderr, "recallmem starter-run:", err)
+		return 1
+	}
+	warnKeyPerms(cfg, stderr)
+	warnConfig(cfg, stderr)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if err := runStarter(ctx, cfg, newEngram(10*time.Second), *project, *cwd, stderr); err != nil {
+		fmt.Fprintln(stderr, "recallmem starter-run:", err)
+		return 1
+	}
+	return 0
+}
