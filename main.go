@@ -12,6 +12,7 @@ const usage = `usage:
   recallmem summarize --agent claude|codex   (hook: SessionEnd; reads hook JSON on stdin)
   recallmem inject    --agent claude|codex   (hook: SessionStart; prints context to stdout)
   recallmem show      [--cwd DIR]            (prints what inject would print, for humans)
+  recallmem init [--agent claude|codex ...] [--seed N] [--dry-run]  (config if missing, hooks, doctor, optional seed)
   recallmem checkpoint --agent claude|codex  (hook: Stop; starts a rolling summary when a threshold is reached)
   recallmem summarize-run ...                 (internal: run detached by summarize or checkpoint)
   recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
@@ -38,6 +39,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdSummarize(args[1:], stdin, stderr)
 	case "summarize-run":
 		return cmdSummarizeRun(args[1:], stderr)
+	case "init":
+		return cmdInit(args[1:], stdout, stderr)
 	case "checkpoint":
 		return cmdCheckpoint(args[1:], stdin, stderr)
 	case "inject":
