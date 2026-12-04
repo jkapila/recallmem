@@ -110,7 +110,7 @@ func chatComplete(ctx context.Context, cfg Config, system, user string, maxOut i
 		return "", fmt.Errorf("llm request: %w", err)
 	}
 	if status != http.StatusOK {
-		return "", fmt.Errorf("llm: HTTP %d: %s", status, truncate(string(data), 300))
+		return "", httpStatusError(cfg, status, data)
 	}
 	r, err := parseReply(data)
 	if err != nil {
@@ -120,6 +120,18 @@ func chatComplete(ctx context.Context, cfg Config, system, user string, maxOut i
 		return "", emptyReplyError(r)
 	}
 	return r.Text, nil
+}
+
+// httpStatusError is the error for a non-200 reply. A 401 sent with no key is
+// named as such, because the server's text then says nothing about the cause.
+func httpStatusError(cfg Config, status int, data []byte) error {
+	if status == http.StatusUnauthorized && cfg.key() == "" {
+		if cfg.APIKeyEnv != "" {
+			return fmt.Errorf("llm: HTTP 401: no API key reached RecallMem (env %s not set and no api_key in config)", cfg.APIKeyEnv)
+		}
+		return errors.New("llm: HTTP 401: no API key reached RecallMem (no api_key_env or api_key in config)")
+	}
+	return fmt.Errorf("llm: HTTP %d: %s", status, truncate(string(data), 300))
 }
 
 // isOpenRouter reports whether base_url is an OpenRouter endpoint.

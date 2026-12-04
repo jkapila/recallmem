@@ -152,7 +152,8 @@ func checkRouter(r *doctorReport, cfg Config, logw io.Writer) {
 		return
 	}
 	if status != 200 {
-		r.line("✗", fmt.Sprintf("router: model %s, HTTP %d in %d ms: %s", cfg.Model, status, ms, truncate(strings.Join(strings.Fields(string(data)), " "), 200)))
+		detail := httpStatusError(cfg, status, data).Error()
+		r.line("✗", fmt.Sprintf("router: model %s, HTTP %d in %d ms: %s", cfg.Model, status, ms, truncate(strings.Join(strings.Fields(detail), " "), 200)))
 		return
 	}
 	reply, err := parseReply(data)
