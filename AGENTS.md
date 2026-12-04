@@ -11,7 +11,7 @@ There is no second package requiring cmd/ or internal/.
 
 - Hook entry points: main.go dispatches; hook.go decodes input; checkpoint.go handles rolling summaries.
 - Summarize: summarize.go reads sessions, applies privacy, and launches detached workers; detach_*.go handles platforms.
-- Inject: inject.go builds session-start context, implements show, and writes last-inject snapshots.
+- Inject: inject.go builds session-start context, implements show, and writes last-inject snapshots; gitline.go adds the local "Repo now" git block.
 - Brief: brief.go merges and seeds project briefs; fade.go ages memory; sections.go validates reply headings.
 - First session: firstrun.go writes the new-project block and projects.json; starter.go builds the brief from repo docs; allow.go runs allow and deny and edits config.toml.
 - Redaction: redact.go masks secrets and PII; redactcheck.go inspects hits; transcript.go strips private spans.

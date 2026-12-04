@@ -195,8 +195,9 @@ which starts a detached `summarize-run` and returns at once, so ending a session
 Inject prints at most `inject.max_bytes` (default 6000) bytes, in this order:
 
 1. `## Project brief`: the project brief, cut to `inject.brief_bytes` (default 1500) at a bullet, with `(trimmed)` after it. The `(seen DATE)` markers are removed.
-2. `## Last session`: the Goal and Next steps text of the newest `session_summary` for the project, each cut to 1200 bytes.
-3. `## Recent memory`: the `inject.recent_titles` (default 15) newest observation titles for the project, from the last
+2. `## Repo now`: computed at inject time from the hook's folder with `git` (1 second at most): the branch, the last three commits (short SHA and subject, subjects cut to 60 characters) and the number of uncommitted files. It catches commits made outside a hooked session, which the brief can miss. It is capped at 400 bytes, is never sent to the LLM, and is left out when the folder is not a git repository or git is missing.
+3. `## Last session`: the Goal and Next steps text of the newest `session_summary` for the project, each cut to 1200 bytes.
+4. `## Recent memory`: the `inject.recent_titles` (default 15) newest observation titles for the project, from the last
    `fade.recent_max_age_days` days, one line each: `- [type] title (YYYY-MM-DD)`.
 
 Over the cap, recent titles are dropped first. Summary and brief titles are never listed under Recent memory.

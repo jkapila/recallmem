@@ -113,7 +113,7 @@ func buildInject(eng *engram, cwd string, cfg Config, mode firstRunMode, logw io
 			obs = append([]observation{{Type: briefType, Content: local}}, obs...)
 		}
 	}
-	out, dropped := renderInject(obs, cfg)
+	out, dropped := renderInjectWith(obs, cfg, repoNowLine(cwd))
 	return out, dropped, nil
 }
 
@@ -146,9 +146,18 @@ func loadConfigOrDefault(stderr io.Writer, who string) Config {
 // other than summaries and the brief. Over budget, recent titles are cut first
 // and "(trimmed)" marks the cut. It returns the text and the number of titles cut.
 func renderInject(obs []observation, cfg Config) (string, int) {
+	return renderInjectWith(obs, cfg, "")
+}
+
+// renderInjectWith is renderInject with the "Repo now" block (from repoNowLine) placed
+// after the project brief. An empty repo leaves the output as renderInject's.
+func renderInjectWith(obs []observation, cfg Config, repo string) (string, int) {
 	var head []string // each block ends with ""
 	if b := newestBrief(obs); b != "" {
 		head = append(head, "## Project brief", cutBrief(demoteHeadings(stripSeen(b)), cfg.Inject.BriefBytes), "")
+	}
+	if repo != "" {
+		head = append(head, strings.TrimSuffix(repo, "\n"), "")
 	}
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
