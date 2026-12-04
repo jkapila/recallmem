@@ -124,7 +124,7 @@ func loadConfigOrDefault(stderr io.Writer, who string) Config {
 func renderInject(obs []observation, cfg Config) (string, int) {
 	var head []string // each block ends with ""
 	if b := newestBrief(obs); b != "" {
-		head = append(head, "## Project brief", cutText(b, cfg.Inject.BriefBytes), "")
+		head = append(head, "## Project brief", cutText(stripSeen(b), cfg.Inject.BriefBytes), "")
 	}
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
@@ -149,7 +149,7 @@ func renderInject(obs []observation, cfg Config) (string, int) {
 		}
 		// Summary titles are generic ("Session summary: <project>"); the newest one is shown above.
 		// The brief is shown above too.
-		if o.Type == sessionSummaryType || o.Type == briefType {
+		if o.Type == sessionSummaryType || o.Type == briefType || !freshEnough(o, cfg, now()) {
 			continue
 		}
 		recent = append(recent, memoryLine(o))

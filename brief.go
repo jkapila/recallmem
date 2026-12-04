@@ -25,6 +25,8 @@ You get the current brief (it may be empty) and input about new work. Merge the 
 Keep what is still true. Drop stale items. Record each decision with the reason for it.
 The input may tag items: [decision] items go under Decisions, [gotcha] items go under Pitfalls,
 and open [discovery] items and ideas go under Open ideas. Drop the tags in the brief.
+Every bullet ends with a marker (seen YYYY-MM-DD). Keep the marker on each bullet you keep. For a bullet the new input
+mentions again, set its marker to {TODAY}. A new bullet gets the marker (seen {TODAY}).
 Use exactly these sections, in this order, and nothing else:
 
 ## Overall goal
@@ -100,7 +102,8 @@ func readLocalBrief(project string) (string, error) {
 
 // briefPrompt is the brief system prompt with the byte limit from the config.
 func briefPrompt(cfg Config) string {
-	return strings.ReplaceAll(briefPromptTemplate, "{BRIEF_BYTES}", strconv.Itoa(cfg.Inject.BriefBytes))
+	p := strings.ReplaceAll(briefPromptTemplate, "{BRIEF_BYTES}", strconv.Itoa(cfg.Inject.BriefBytes))
+	return strings.ReplaceAll(p, "{TODAY}", now().Format("2006-01-02"))
 }
 
 // cleanBrief caps a brief at inject.brief_bytes, cutting at a line boundary.
@@ -173,7 +176,7 @@ func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, inpu
 	if err != nil {
 		return "", err
 	}
-	brief, err := cleanBrief(reply, cfg)
+	brief, err := cleanBrief(applyFade(reply, cfg, now()), cfg)
 	if err != nil {
 		return "", err
 	}
