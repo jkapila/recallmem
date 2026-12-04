@@ -227,17 +227,25 @@ func TestBriefSeedUsesConfiguredCount(t *testing.T) {
 	}
 }
 
-func TestCleanBriefCapsAtLimit(t *testing.T) {
-	long := "## Overall goal\n" + strings.Repeat("line of text that is about forty bytes\n", 60)
-	got, err := cleanBrief(long, defaultConfig())
+func TestCleanBriefCapsAtStoredLimit(t *testing.T) {
+	cfg := defaultConfig()
+	limit := storedBriefBytes(cfg)
+	if limit != 4000 {
+		t.Fatalf("stored limit = %d, want 4 x brief_max_output_tokens (4000)", limit)
+	}
+	// A reply longer than brief_bytes but within the stored limit is kept whole.
+	full := "## Overall goal\n" + strings.Repeat("line of text that is about forty bytes\n", 60)
+	got, err := cleanBrief(full, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) > defaultConfig().Inject.BriefBytes || !strings.HasPrefix(got, "## Overall goal\n") {
-		t.Fatalf("len = %d, want <= %d with the heading kept", len(got), defaultConfig().Inject.BriefBytes)
+	if got != strings.TrimSpace(full) {
+		t.Fatalf("a full reply was cut when saved: %d of %d bytes", len(got), len(full))
 	}
-	if strings.HasSuffix(got, " ") || !strings.HasSuffix(got, "bytes") {
-		t.Fatalf("cut in the middle of a line: %q", got[len(got)-20:])
+	long := "## Overall goal\n" + strings.Repeat("line of text that is about forty bytes\n", 200)
+	got, _ = cleanBrief(long, cfg)
+	if len(got) > limit || !strings.HasPrefix(got, "## Overall goal\n") || !strings.HasSuffix(got, "bytes") {
+		t.Fatalf("over the stored limit: len %d, want <= %d cut at a line", len(got), limit)
 	}
 	if _, missing := normalizeSections("no headings here", briefSet); len(missing) == 0 {
 		t.Fatal("a reply without the sections must be rejected")
@@ -441,5 +449,43 @@ func TestSeedSkipsAgentmemoryAndUserAsksSummaries(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "brief seed used 2 session summaries; skipped 4") {
 		t.Errorf("stderr lacks the skip count: %q", errOut.String())
+	}
+}
+
+func TestStoredBriefFullInjectedBriefTrimmed(t *testing.T) {
+	fake, srv := newFakeServers(t, validSummary)
+	isolateEnv(t, srv.URL, srv.URL)
+	var reply strings.Builder
+	reply.WriteString("## Overall goal\nShip retry.\n## Current state\n")
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&reply, "- item %02d %s\n", i, strings.Repeat("w", 50))
+	}
+	fake.briefReply = reply.String()
+	runSummarize(t, "s-1", claudeTranscript(t, "prompt"))
+
+	briefs := observationsOfType(fake, briefType)
+	if len(briefs) != 1 {
+		t.Fatalf("brief observations = %d", len(briefs))
+	}
+	saved := briefs[0]["content"].(string)
+	if len(saved) <= defaultConfig().Inject.BriefBytes || strings.Contains(saved, "(trimmed)") || !strings.Contains(saved, "- item 39") {
+		t.Fatalf("saved brief was cut: %d bytes", len(saved))
+	}
+
+	// Engram now serves the saved brief; inject must cut it for the session start.
+	fake.mu.Lock()
+	fake.recent = []map[string]any{{"type": briefType, "title": "Project brief: demo", "content": saved}}
+	fake.mu.Unlock()
+	var out, errOut bytes.Buffer
+	if code := run([]string{"show", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("show = %d, stderr=%s", code, errOut.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, "\n(trimmed)\n") {
+		t.Fatalf("injected brief lacks the trimmed mark:\n%s", text)
+	}
+	body := text[len("## Project brief\n"):strings.Index(text, "\n(trimmed)")]
+	if len(body) > defaultConfig().Inject.BriefBytes || !strings.HasSuffix(body, "w") {
+		t.Fatalf("injected brief is %d bytes, cut mid-bullet or over brief_bytes", len(body))
 	}
 }

@@ -124,7 +124,7 @@ func loadConfigOrDefault(stderr io.Writer, who string) Config {
 func renderInject(obs []observation, cfg Config) (string, int) {
 	var head []string // each block ends with ""
 	if b := newestBrief(obs); b != "" {
-		head = append(head, "## Project brief", cutText(stripSeen(b), cfg.Inject.BriefBytes), "")
+		head = append(head, "## Project brief", cutBrief(stripSeen(b), cfg.Inject.BriefBytes), "")
 	}
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
@@ -192,6 +192,20 @@ func cutText(s string, n int) string {
 		return s
 	}
 	return truncateBytes(s, n-len(" "+trimmedMark)) + " " + trimmedMark
+}
+
+// cutBrief fits a brief to n bytes for injection. It cuts at a bullet boundary and
+// ends with "(trimmed)" on its own line.
+func cutBrief(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	mark := "\n" + trimmedMark
+	t := truncateBytes(s, max(n-len(mark), 0))
+	if i := strings.LastIndex(t, "\n"); i > 0 {
+		t = t[:i]
+	}
+	return t + mark
 }
 
 // summarySections returns the text of the "Goal" and "Next steps" headings

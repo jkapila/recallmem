@@ -121,11 +121,18 @@ func shortenHex(s string) string {
 	return hexRun.ReplaceAllStringFunc(s, func(h string) string { return h[:7] + "…" })
 }
 
-// cleanBrief shortens hex runs and caps a brief at inject.brief_bytes, cutting at a
+// storedBriefBytes is the most a saved brief may hold. A full reply (up to
+// brief_max_output_tokens, about 4 bytes a token) is never cut when saved;
+// inject.brief_bytes only limits what is injected.
+func storedBriefBytes(cfg Config) int {
+	return max(cfg.Inject.BriefBytes, 4*cfg.BriefMaxOutputTokens)
+}
+
+// cleanBrief shortens hex runs and caps a brief at storedBriefBytes, cutting at a
 // line boundary. The sections are checked by sectionReply.
 func cleanBrief(reply string, cfg Config) (string, error) {
 	s := shortenHex(strings.TrimSpace(reply))
-	if limit := cfg.Inject.BriefBytes; len(s) > limit {
+	if limit := storedBriefBytes(cfg); len(s) > limit {
 		s = truncateBytes(s, limit)
 		if i := strings.LastIndex(s, "\n"); i > 0 {
 			s = s[:i]
