@@ -6,7 +6,7 @@ At the start of a session, a coding agent knows what happened in the project bef
 summarizes finished sessions with a cheap LLM and saves the summaries to engram, which injects them at the
 next session start. The main agent spends no tokens on memory.
 
-Status: phase 1 (Claude Code and Codex CLI). See [SPEC.md](SPEC.md). Phase 1 is one Go binary, standard library only.
+Status: phase 1 (Claude Code and Codex CLI), with rolling checkpoints and fading memory. See [SPEC.md](SPEC.md). Phase 1 is one Go binary, standard library only.
 
 ## Install
 
@@ -18,10 +18,22 @@ go install github.com/jkapila/recallmem@latest
 go build -o recallmem .
 ```
 
+## Quick start
+
+```sh
+recallmem init --agent codex --seed 20   # config (if missing), hooks, doctor, brief for this folder
+recallmem doctor                         # re-check any time
+```
+
+`init` writes `~/.config/recallmem/config.toml` from the defaults only when it is missing (an existing file is never
+touched), installs the hooks for each `--agent` (claude, codex; repeat the flag for both), runs `doctor --no-llm`, and with
+`--seed N` builds the brief for the current folder's project from its last N session summaries. `--dry-run` prints each
+step and writes nothing.
+
 ## Config
 
 `~/.config/recallmem/config.toml` (or `$XDG_CONFIG_HOME/recallmem/config.toml`). Every key is optional.
-`config.example.toml` has two ready blocks, OpenRouter and a local llama.cpp server.
+`config.example.toml` has the defaults, all commented out, and two ready blocks, OpenRouter and a local llama.cpp server.
 
 ```toml
 [llm]
@@ -29,15 +41,16 @@ base_url    = "http://localhost:8080/v1"   # any OpenAI-compatible endpoint
 model       = "local"
 api_key_env = ""                           # name of an env var holding the key; empty for none
 api_key     = ""                           # optional key in this file, used only if the env var is unset
-max_input_tokens  = 8000                   # hard cap on input per LLM call, about 4 characters per token
-max_output_tokens = 600                    # cap on the reply (max_tokens); the brief uses at most 500
+max_input_tokens       = 8000              # hard cap on input per LLM call, about 4 characters per token
+max_output_tokens      = 2000              # cap on the session summary reply (max_tokens)
+brief_max_output_tokens = 1000             # cap on the project brief reply
 
 [summarize]
 max_tokens = 8000                          # transcript budget, about 4 characters per token
 ```
 
 `max_input_tokens` is enforced in code: the transcript is cut to the newest turns that fit, and any input still over the
-ceiling is cut at its end. Each trim is logged. `max_output_tokens` is sent as `max_tokens` on every request.
+ceiling is cut at its end. Each trim is logged. The output caps are sent as `max_tokens`.
 
 Defaults: `base_url` `http://localhost:8080/v1` (llama.cpp, Ollama, LM Studio), model `local`, no key.
 When `base_url` contains `openrouter.ai` and `api_key_env` is not set, `api_key_env` is `OPENROUTER_API_KEY`.
@@ -46,6 +59,35 @@ The key is read from the env var named by `api_key_env` when that var is set. Ot
 A key in the file is stored in plain text. If it is set and the file is readable by other users, `summarize-run`
 writes a warning to `~/.local/state/recallmem/summarize.log`. Run `chmod 600` on the file. RecallMem does not refuse to run.
 `RECALLMEM_CONFIG` picks another file. `ENGRAM_URL` points at an engram that is not on `localhost:7437`.
+
+### Config reference
+
+Every key, its default and what it does. Integers must be positive; a bad value stops the command with the key name.
+A warning goes to stderr when `inject.max_bytes` is smaller than `inject.brief_bytes`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `llm.base_url` | `http://localhost:8080/v1` | OpenAI-compatible endpoint for every LLM call |
+| `llm.model` | `local` | model name sent with each call |
+| `llm.api_key_env` | `""` (`OPENROUTER_API_KEY` for openrouter.ai) | env var that holds the key; it wins over `api_key` |
+| `llm.api_key` | `""` | key stored in the file (plain text; keep the file `chmod 600`) |
+| `llm.max_input_tokens` | `8000` | hard input ceiling per call, about 4 characters per token |
+| `llm.max_output_tokens` | `2000` | reply cap for a session summary |
+| `llm.brief_max_output_tokens` | `1000` | reply cap for the project brief |
+| `summarize.max_tokens` | `8000` | transcript budget for a summary, about 4 characters per token |
+| `brief.seed_count` | `20` | session summaries that `brief --seed` reads (`--count N` overrides it) |
+| `checkpoint.enabled` | `true` | `false` makes `recallmem checkpoint` do nothing |
+| `checkpoint.every_tools` | `40` | tool calls since the last checkpoint that trigger one |
+| `checkpoint.every_minutes` | `20` | minutes since the last checkpoint that trigger one |
+| `checkpoint.min_new_tokens` | `1500` | new user and assistant text (estimated) needed before a checkpoint runs |
+| `inject.max_bytes` | `6000` | total cap on the session-start text |
+| `inject.brief_bytes` | `1500` | cap on the project brief in inject and in the stored brief |
+| `inject.recent_titles` | `15` | observation titles listed under Recent memory |
+| `fade.recent_max_age_days` | `30` | Recent memory rows older than this (by `created_at`) are left out |
+| `fade.brief_fade_days` | `45` | brief bullets whose `(seen DATE)` marker is older than this are dropped |
+| `fade.brief_keep` | `["Overall goal", "Decisions"]` | brief sections whose bullets never fade |
+| `privacy.remote_projects` | `[]` | projects allowed to send transcripts to a non-local `base_url` |
+| `privacy.redact` | `true` | mask secrets and PII before the LLM call; always on for a remote endpoint |
 
 ## Privacy
 
@@ -92,7 +134,7 @@ recallmem hooks status --agent codex        # installed / not installed, per eve
 recallmem hooks uninstall --agent codex     # removes only RecallMem's entries
 ```
 
-`install` adds a `SessionStart` entry (`inject`) and a `SessionEnd` entry (`summarize`) that run this binary by its absolute
+`install` adds a `SessionStart` entry (`inject`), a `Stop` entry (`checkpoint`, 5 s timeout) and a `SessionEnd` entry (`summarize`), each running this binary by its absolute
 path. Add `--dry-run` to print the resulting JSON without writing anything. The rules:
 
 - Every other key and every other hook entry is kept. Running `install` twice adds nothing.
@@ -101,19 +143,21 @@ path. Add `--dry-run` to print the resulting JSON without writing anything. The 
 - Codex asks you to trust new hooks: run `codex` once interactively and accept them. `install --agent codex` prints this, and
   the optional `enabled = false` line for engram's own plugin.
 
-`SessionStart` runs `inject`, which prints the session-start text to stdout. `SessionEnd` runs `summarize`,
+`SessionStart` runs `inject`, which prints the session-start text to stdout. `Stop` runs `checkpoint` after each turn; it
+returns at once (see [Checkpoints](#checkpoints)). `SessionEnd` runs `summarize`,
 which starts a detached `summarize-run` and returns at once, so ending a session never waits on the LLM.
 `hooks/claude.json` and `hooks/codex.json` show the entries that `install` writes, with a placeholder path. For a step-by-step live test, see [INSTALL-codex.md](INSTALL-codex.md).
 
 ### What inject prints
 
-Inject prints at most 6000 bytes, in this order:
+Inject prints at most `inject.max_bytes` (default 6000) bytes, in this order:
 
-1. `## Project brief`: the project brief, cut to 1500 bytes (see below).
+1. `## Project brief`: the project brief, cut to `inject.brief_bytes` (default 1500). The `(seen DATE)` markers are removed.
 2. `## Last session`: the Goal and Next steps text of the newest `session_summary` for the project, each cut to 1200 bytes.
-3. `## Recent memory`: the 15 newest observation titles for the project, one line each: `- [type] title (YYYY-MM-DD)`.
+3. `## Recent memory`: the `inject.recent_titles` (default 15) newest observation titles for the project, from the last
+   `fade.recent_max_age_days` days, one line each: `- [type] title (YYYY-MM-DD)`.
 
-Over the 6000-byte cap, recent titles are dropped first. Summary and brief titles are never listed under Recent memory.
+Over the cap, recent titles are dropped first. Summary and brief titles are never listed under Recent memory.
 A section that is cut ends with `(trimmed)` at the cut, so the agent can see that something is missing.
 
 If engram is down, or the project has nothing, inject prints nothing and exits 0.
@@ -141,20 +185,50 @@ Summaries tag notable items inline as `[decision]`, `[gotcha]`, `[bugfix]` or `[
 The brief call uses the same privacy policy as the summary. If it fails, the summary is kept and the error goes to the log;
 the session is still marked done.
 
-To start a brief for a project that already has summaries, run `recallmem brief --seed`. It reads the last 10 session summaries
-in one LLM call and saves the result.
+Each brief bullet ends with a `(seen YYYY-MM-DD)` marker. The model refreshes the marker when the new input mentions an
+item again; code adds today's marker to a bullet that has none. Code then drops a bullet outside `fade.brief_keep` whose
+marker is older than `fade.brief_fade_days`. `recallmem brief` shows the markers; inject does not.
+
+To start a brief for a project that already has summaries, run `recallmem brief --seed [--count N]`. It reads the last
+`brief.seed_count` (default 20) session summaries in one LLM call and saves the result. When that input would go over
+`llm.max_input_tokens`, the oldest summaries are left out and the log says how many were used.
+
+Replies are read by their headings, not only the exact spelling: any heading level, bold lines, a trailing colon, any case
+and common names (Goal, Project goal, Next Steps) are mapped to the canonical `## Overall goal` (brief) or `## Goal` and
+`## Next steps` (summary). Title lines and trailing count lines such as `**Word count:** 249` are never saved. A reply that
+lacks a required section (Overall goal for the brief; Goal and Next steps for the summary) is retried once with the exact
+skeleton. If the retry also fails, nothing is saved, and both raw replies go to `~/.local/state/recallmem/last-bad-reply-<brief|summary>.md`;
+the error names that file.
+
+## Checkpoints
+
+A session that never ends cleanly still gets memory. The `Stop` hook (after each turn) runs `recallmem checkpoint --agent <a>`,
+which takes a fast path with no LLM call and no engram call. It reads only the transcript lines added since the last checkpoint
+and counts tool calls (Claude `tool_use` blocks, Codex `function_call` and `custom_tool_call` items). When `checkpoint.every_tools`
+calls or `checkpoint.every_minutes` minutes have passed, and the new user and assistant text is at least `checkpoint.min_new_tokens`
+(estimated), it starts `summarize-run --mode checkpoint` detached and returns.
+
+A checkpoint sends the current session summary and the new slice only, and gets back an updated session summary in the same
+sections. It saves that under the session's topic key, then merges the project brief as usual. The offset and the time move only
+after a success, so a failed run is retried at the next trigger. A per-session lock file stops two runs at once; a lock older than
+10 minutes is ignored. The state is in `~/.local/state/recallmem/sessions/<session id>.json`.
+
+`SessionEnd` is incremental too: it sends only the transcript after the last checkpoint, merged into the session summary. A session
+with no checkpoints is summarized from its whole transcript, as before. `done.json` still stops a second end summary.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `recallmem init [--agent claude\|codex ...] [--seed N] [--dry-run]` | Sets up the config (only if missing), the hooks for each agent, runs doctor with `--no-llm`, and with `--seed N` seeds this folder's brief. |
+| `recallmem checkpoint --agent claude\|codex` | Stop hook. Reads hook JSON on stdin; returns at once, and starts a checkpoint detached when a threshold is reached. See [Checkpoints](#checkpoints). |
 | `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints the last session and recent memory for the project, capped at 6000 bytes. Prints nothing if engram is down. |
 | `recallmem show [--cwd DIR]` | Prints what inject would print for a directory, then a budget line on stderr. For humans; writes nothing. |
 | `recallmem summarize --agent claude\|codex` | Reads hook JSON on stdin, starts `summarize-run` detached, returns at once. |
 | `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
-| `recallmem brief [--cwd DIR] [--seed]` | Prints the project brief. `--seed` builds and saves a first brief from the last 10 session summaries (one LLM call). |
+| `recallmem brief [--cwd DIR] [--seed [--count N]]` | Prints the project brief (with its seen markers). `--seed` builds and saves a brief from the last `brief.seed_count` (default 20) session summaries, or N with `--count` (one LLM call). |
 | `recallmem doctor [--cwd DIR] [--no-llm]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. One line per check; exits 1 if a check fails. `--no-llm` skips the LLM request. |
-| `recallmem hooks install\|uninstall\|status --agent claude\|codex [--dry-run]` | Adds, removes or shows RecallMem's `SessionStart` and `SessionEnd` hook entries in `~/.claude/settings.json` or `~/.codex/hooks.json`. See [Register the hooks](#register-the-hooks). |
+| `recallmem hooks install\|uninstall\|status --agent claude\|codex [--dry-run]` | Adds, removes or shows RecallMem's `SessionStart`, `Stop` and `SessionEnd` hook entries in `~/.claude/settings.json` or `~/.codex/hooks.json`. See [Register the hooks](#register-the-hooks). |
 | `recallmem redact-check [--cwd DIR] [--file PATH]` | Runs redaction over the brief seed input for the project (or over a file) and prints the rule counts and, for each match, 20 characters of context with the match shown as `<rule>`. Never prints a value. For finding false positives. |
 
 A session is saved once. Its id goes into `~/.local/state/recallmem/done.json`. If the LLM or engram fails,

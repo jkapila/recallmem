@@ -78,7 +78,24 @@ redaction and is never sent or stored. An unclosed tag hides to the end of its t
 ### Limits
 
 Every LLM call has a hard input ceiling (`llm.max_input_tokens`, default 8000) and a reply ceiling sent as `max_tokens`
-(`llm.max_output_tokens`, default 600; the brief uses at most 500). Input over the ceiling is cut and logged.
+(`llm.max_output_tokens`, default 2000 for a session summary; `llm.brief_max_output_tokens`, default 1000, for the brief).
+Input over the ceiling is cut and logged. Every size and window is a config key with a default; the full list is in README.md.
+
+### Checkpoints
+
+A Stop hook runs `recallmem checkpoint --agent <a>` after each turn. Fast path, no LLM: read the transcript lines since the
+per-session offset (`<state>/recallmem/sessions/<id>.json`), count tool calls (Claude `tool_use` blocks; Codex `function_call`
+and `custom_tool_call` items), and estimate the new user and assistant text after private-tag stripping (4 characters per token).
+When `checkpoint.every_tools` or `checkpoint.every_minutes` is reached and the text is at least `checkpoint.min_new_tokens`,
+re-exec `summarize-run --mode checkpoint` detached. The checkpoint sends the current session summary and the new slice only,
+and upserts the updated summary under `recallmem/session/<id>`. The offset and time move only after success. A per-session lock
+file blocks a second run; a lock older than 10 minutes is ignored. SessionEnd sends only the slice after the last checkpoint.
+
+### Fading
+
+Recent memory leaves out rows older than `fade.recent_max_age_days`. Each brief bullet carries `(seen YYYY-MM-DD)`. The model
+refreshes the date for items the new input mentions again; code adds today's date where it is missing and drops bullets outside
+`fade.brief_keep` whose date is older than `fade.brief_fade_days`. Inject strips the markers.
 
 ### Summary format
 
