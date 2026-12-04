@@ -163,7 +163,7 @@ func mergeSummary(ctx context.Context, cfg Config, sessionID, prev string, turns
 		overhead += len(prev) / 4
 	}
 	before := renderTurns(turns)
-	turns = trimTail(turns, min(cfg.MaxTokens, cfg.MaxInputTokens-overhead))
+	turns = trimTail(turns, cfg.MaxInputTokens-overhead)
 	if renderTurns(turns) != before {
 		fmt.Fprintf(logw, "recallmem: session %s transcript trimmed to the newest turns\n", sessionID)
 	}
@@ -264,6 +264,7 @@ func cmdSummarizeRun(args []string, stderr io.Writer) int {
 		return 1
 	}
 	warnKeyPerms(cfg, stderr)
+	warnConfig(cfg, stderr)
 	statePath, err := statePath()
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem summarize-run:", err)

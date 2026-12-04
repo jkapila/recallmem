@@ -337,6 +337,7 @@ func cmdBrief(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem brief:", err)
 		return 1
 	}
+	warnConfig(cfg, stderr)
 	if !cfg.isLocal() && !slices.Contains(cfg.RemoteProjects, project) {
 		fmt.Fprintf(stderr, "recallmem brief: remote base_url and project %s is not in privacy.remote_projects\n", project)
 		return 1

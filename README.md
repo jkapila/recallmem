@@ -44,13 +44,15 @@ api_key     = ""                           # optional key in this file, used onl
 max_input_tokens       = 8000              # hard cap on input per LLM call, about 4 characters per token
 max_output_tokens      = 2000              # cap on the session summary reply (max_tokens)
 brief_max_output_tokens = 1000             # cap on the project brief reply
-
-[summarize]
-max_tokens = 8000                          # transcript budget, about 4 characters per token
+reasoning              = "default"         # "off" or "low" turn off or lower hidden reasoning (openrouter.ai only)
 ```
 
 `max_input_tokens` is enforced in code: the transcript is cut to the newest turns that fit, and any input still over the
 ceiling is cut at its end. Each trim is logged. The output caps are sent as `max_tokens`.
+
+Some reasoning models spend the whole reply limit on hidden reasoning and return no text. RecallMem then fails with the
+finish reason and token counts, for example `model returned no text (finish_reason=length, 1000 completion tokens, 980 reasoning)`.
+Set `reasoning = "off"`, or raise the reply limit. `recallmem doctor` fails the router check on an HTTP 200 with no text.
 
 Defaults: `base_url` `http://localhost:8080/v1` (llama.cpp, Ollama, LM Studio), model `local`, no key.
 When `base_url` contains `openrouter.ai` and `api_key_env` is not set, `api_key_env` is `OPENROUTER_API_KEY`.
@@ -64,6 +66,7 @@ writes a warning to `~/.local/state/recallmem/summarize.log`. Run `chmod 600` on
 
 Every key, its default and what it does. Integers must be positive; a bad value stops the command with the key name.
 A warning goes to stderr when `inject.max_bytes` is smaller than `inject.brief_bytes`.
+`summarize.max_tokens` is the old name of `llm.max_input_tokens`. It is still read when the new key is not set, and a deprecation note goes to stderr.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -74,14 +77,14 @@ A warning goes to stderr when `inject.max_bytes` is smaller than `inject.brief_b
 | `llm.max_input_tokens` | `8000` | hard input ceiling per call, about 4 characters per token |
 | `llm.max_output_tokens` | `2000` | reply cap for a session summary |
 | `llm.brief_max_output_tokens` | `1000` | reply cap for the project brief |
-| `summarize.max_tokens` | `8000` | transcript budget for a summary, about 4 characters per token |
+| `llm.reasoning` | `"default"` | `"off"` sends `reasoning: {enabled: false}`, `"low"` sends `reasoning: {effort: low}`; both only for openrouter.ai, other endpoints get a one-time note |
 | `brief.seed_count` | `20` | session summaries that `brief --seed` reads (`--count N` overrides it) |
 | `checkpoint.enabled` | `true` | `false` makes `recallmem checkpoint` do nothing |
 | `checkpoint.every_tools` | `40` | tool calls since the last checkpoint that trigger one |
 | `checkpoint.every_minutes` | `20` | minutes since the last checkpoint that trigger one |
 | `checkpoint.min_new_tokens` | `1500` | new user and assistant text (estimated) needed before a checkpoint runs |
 | `inject.max_bytes` | `6000` | total cap on the session-start text |
-| `inject.brief_bytes` | `1500` | cap on the project brief in inject and in the stored brief |
+| `inject.brief_bytes` | `1500` | cap on the project brief when it is injected; the stored brief keeps a full reply (up to 4 x `llm.brief_max_output_tokens` bytes) |
 | `inject.recent_titles` | `15` | observation titles listed under Recent memory |
 | `fade.recent_max_age_days` | `30` | Recent memory rows older than this (by `created_at`) are left out |
 | `fade.brief_fade_days` | `45` | brief bullets whose `(seen DATE)` marker is older than this are dropped |
@@ -152,7 +155,7 @@ which starts a detached `summarize-run` and returns at once, so ending a session
 
 Inject prints at most `inject.max_bytes` (default 6000) bytes, in this order:
 
-1. `## Project brief`: the project brief, cut to `inject.brief_bytes` (default 1500). The `(seen DATE)` markers are removed.
+1. `## Project brief`: the project brief, cut to `inject.brief_bytes` (default 1500) at a bullet, with `(trimmed)` after it. The `(seen DATE)` markers are removed.
 2. `## Last session`: the Goal and Next steps text of the newest `session_summary` for the project, each cut to 1200 bytes.
 3. `## Recent memory`: the `inject.recent_titles` (default 15) newest observation titles for the project, from the last
    `fade.recent_max_age_days` days, one line each: `- [type] title (YYYY-MM-DD)`.

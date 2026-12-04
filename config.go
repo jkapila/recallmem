@@ -19,8 +19,8 @@ type Config struct {
 	Model     string
 	APIKeyEnv string // name of the env var holding the key; empty for no key
 	APIKey    string // key written in config.toml; used only when APIKeyEnv is unset
-	MaxTokens int    // transcript budget for the summarizer, in tokens
 	// Hard ceilings per LLM call. Input is cut at the end; output is sent as max_tokens.
+	// MaxInputTokens also budgets the transcript for a summary.
 	MaxInputTokens       int
 	MaxOutputTokens      int    // session summary reply
 	BriefMaxOutputTokens int    // project brief reply
@@ -30,6 +30,9 @@ type Config struct {
 	Redact         bool     // mask secrets and PII; always on for a remote base_url
 
 	BriefSeedCount int // session summaries that brief --seed reads
+
+	// OldMaxTokens is set when the deprecated [summarize] max_tokens key is used.
+	OldMaxTokens bool
 
 	Checkpoint CheckpointConfig
 	Inject     InjectConfig
@@ -115,7 +118,6 @@ func defaultConfig() Config {
 	return Config{
 		BaseURL:              "http://localhost:8080/v1",
 		Model:                "local",
-		MaxTokens:            8000,
 		MaxInputTokens:       8000,
 		MaxOutputTokens:      2000,
 		BriefMaxOutputTokens: 1000,
@@ -132,7 +134,6 @@ func defaultConfig() Config {
 // key is "section.name".
 func positiveInts(cfg *Config) map[string]*int {
 	return map[string]*int{
-		"summarize.max_tokens":        &cfg.MaxTokens,
 		"llm.max_input_tokens":        &cfg.MaxInputTokens,
 		"llm.max_output_tokens":       &cfg.MaxOutputTokens,
 		"llm.brief_max_output_tokens": &cfg.BriefMaxOutputTokens,
@@ -151,6 +152,9 @@ func positiveInts(cfg *Config) map[string]*int {
 // configWarnings returns the warnings about a valid config that do not stop a run.
 func configWarnings(cfg Config) []string {
 	var w []string
+	if cfg.OldMaxTokens {
+		w = append(w, "summarize.max_tokens is deprecated, use llm.max_input_tokens (the old key is still read when the new one is not set)")
+	}
 	if cfg.Inject.MaxBytes < cfg.Inject.BriefBytes {
 		w = append(w, fmt.Sprintf("inject.max_bytes (%d) is smaller than inject.brief_bytes (%d), so the brief alone fills the inject budget", cfg.Inject.MaxBytes, cfg.Inject.BriefBytes))
 	}
@@ -232,6 +236,18 @@ func loadConfig() (Config, error) {
 			return cfg, fmt.Errorf("%s: %s must be a positive integer", path, key)
 		}
 		*dst = n
+	}
+	// summarize.max_tokens is the old name of llm.max_input_tokens. It is read only
+	// when the new key is not set.
+	if v, ok := tbl["summarize"]["max_tokens"]; ok {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return cfg, fmt.Errorf("%s: summarize.max_tokens must be a positive integer", path)
+		}
+		cfg.OldMaxTokens = true
+		if _, set := tbl["llm"]["max_input_tokens"]; !set {
+			cfg.MaxInputTokens = n
+		}
 	}
 	if v, ok := tbl["checkpoint"]["enabled"]; ok {
 		b, err := parseBool(v)

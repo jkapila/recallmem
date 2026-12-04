@@ -7,9 +7,10 @@
 # model       = "google/gemini-2.5-flash-lite"   # example name; check it on openrouter.ai/models first
 # api_key_env = "OPENROUTER_API_KEY"            # the env var wins; api_key below is the fallback
 # api_key     = ""                              # optional; if set, run: chmod 600 on this file
-# max_input_tokens  = 8000                      # hard cap on input per LLM call, about 4 characters per token
+# max_input_tokens  = 8000                      # hard cap on input per LLM call, about 4 characters per token; also the transcript budget
 # max_output_tokens = 2000                      # cap on the session summary reply
 # brief_max_output_tokens = 1000                # cap on the project brief reply
+# reasoning = "default"                         # "default" sends nothing; "off" or "low" for openrouter.ai only
 
 # --- Block 2: local llama.cpp server (nothing leaves this machine) ---
 # [llm]
@@ -19,9 +20,6 @@
 # max_input_tokens  = 8000                      # same ceiling for a local model; a long transcript is cut to fit
 # max_output_tokens = 2000
 # brief_max_output_tokens = 1000
-
-# [summarize]
-# max_tokens = 8000                             # transcript budget, about 4 characters per token
 
 # [checkpoint]                                  # rolling summaries during a session (Stop hook)
 # every_tools    = 40                           # tool calls since the last checkpoint that trigger one
@@ -34,7 +32,7 @@
 
 # [inject]
 # max_bytes     = 6000                          # total cap on the session-start text
-# brief_bytes   = 1500                          # cap on the project brief (keep max_bytes >= brief_bytes)
+# brief_bytes   = 1500                          # cap on the project brief when injected (keep max_bytes >= brief_bytes)
 # recent_titles = 15                            # observation titles under Recent memory
 
 # [fade]

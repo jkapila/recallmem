@@ -77,7 +77,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.BaseURL != "http://x/v1" || cfg.Model != "local" || cfg.MaxTokens != 8000 {
+	if cfg.BaseURL != "http://x/v1" || cfg.Model != "local" || cfg.MaxInputTokens != 8000 {
 		t.Fatalf("partial file should keep other defaults, got %+v", cfg)
 	}
 }
@@ -274,5 +274,32 @@ func TestLimitInjectWarning(t *testing.T) {
 	warnConfig(cfg, &errOut)
 	if errOut.Len() != 0 {
 		t.Fatalf("defaults must not warn: %q", errOut.String())
+	}
+}
+
+func TestDeprecatedSummarizeMaxTokensFallback(t *testing.T) {
+	tests := []struct {
+		name, src string
+		want      int
+	}{
+		{name: "old key alone is read", src: "[summarize]\nmax_tokens = 4000\n", want: 4000},
+		{name: "new key wins over old", src: "[llm]\nmax_input_tokens = 6000\n[summarize]\nmax_tokens = 4000\n", want: 6000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			writeConfigFile(t, tt.src)
+			cfg, err := loadConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.MaxInputTokens != tt.want {
+				t.Fatalf("MaxInputTokens = %d, want %d", cfg.MaxInputTokens, tt.want)
+			}
+			var errOut bytes.Buffer
+			warnConfig(cfg, &errOut)
+			if !strings.Contains(errOut.String(), "summarize.max_tokens is deprecated") {
+				t.Fatalf("no deprecation note: %q", errOut.String())
+			}
+		})
 	}
 }

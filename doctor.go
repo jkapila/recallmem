@@ -96,6 +96,9 @@ func checkConfig(r *doctorReport) Config {
 	} else {
 		r.line("✓", fmt.Sprintf("config: %s parses; base_url %s, model %s", path, cfg.BaseURL, cfg.Model))
 	}
+	for _, w := range configWarnings(cfg) {
+		r.line("!", "config: "+w)
+	}
 	return cfg
 }
 
