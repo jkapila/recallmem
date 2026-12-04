@@ -203,3 +203,54 @@ func TestSummarizePolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateTagsNeverSent(t *testing.T) {
+	tests := []struct {
+		name    string
+		privacy string // appended to config.toml
+	}{
+		{name: "redaction on"},
+		{name: "redaction off", privacy: "[privacy]\nredact = false\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake, srv := newFakeServers(t, "## Goal\nKeep going.\n")
+			statePath := isolateEnv(t, srv.URL, srv.URL)
+			appendConfig(t, tt.privacy)
+			transcript := claudeTranscript(t,
+				"use ZEBRA-VISIBLE-1 <private>ZEBRA-PRIVATE-42</private> here",
+				"<Private>\nZEBRA-MULTI-3\nline two\n</private>",
+				"<PRIVATE>ZEBRA-UNCLOSED-7 hides to the end of this turn",
+				"ZEBRA-AFTER-OK is the next turn and stays",
+			)
+			logText := runSummarize(t, "s-1", transcript)
+			if !strings.Contains(logText, "private=3") {
+				t.Errorf("log lacks private=3: %q", logText)
+			}
+			fake.mu.Lock()
+			bodies := append([]string(nil), fake.llmBodies...)
+			fake.mu.Unlock()
+			if len(bodies) == 0 {
+				t.Fatal("no LLM call was made")
+			}
+			for _, body := range bodies {
+				for _, secret := range []string{"ZEBRA-PRIVATE-42", "ZEBRA-MULTI-3", "ZEBRA-UNCLOSED-7"} {
+					if strings.Contains(body, secret) {
+						t.Errorf("LLM request contains %s: %s", secret, body)
+					}
+				}
+			}
+			if !strings.Contains(fake.llmBody, "ZEBRA-VISIBLE-1") || !strings.Contains(fake.llmBody, "ZEBRA-AFTER-OK") {
+				t.Errorf("visible text was dropped from the summary request")
+			}
+			for _, o := range observationsOfType(fake, sessionSummaryType) {
+				if strings.Contains(o["content"].(string), "ZEBRA-PRIVATE") {
+					t.Errorf("private text stored in engram")
+				}
+			}
+			if _, err := os.Stat(statePath); err != nil {
+				t.Errorf("session not marked done: %v", err)
+			}
+		})
+	}
+}

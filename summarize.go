@@ -67,6 +67,7 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	if err != nil {
 		return err
 	}
+	turns, private := hidePrivate(turns)
 	if len(turns) == 0 {
 		return markDone(statePath, h.SessionID) // nothing to say; do not retry
 	}
@@ -85,7 +86,7 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 			turns[i].Text, found = redact(turns[i].Text)
 			hits = append(hits, found...)
 		}
-		fmt.Fprintf(logw, "recallmem: session %s redacted: %s\n", h.SessionID, hitSummary(hits))
+		fmt.Fprintf(logw, "recallmem: session %s private=%d redacted: %s\n", h.SessionID, private, hitSummary(hits))
 		// Fail closed: a remote endpoint gets nothing when redaction may have missed a secret.
 		for _, rule := range hits {
 			if remote && (rule == "entropy" || rule == "pem-private-key") {
@@ -93,7 +94,7 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 			}
 		}
 	} else {
-		fmt.Fprintf(logw, "recallmem: session %s redaction off (local base_url)\n", h.SessionID)
+		fmt.Fprintf(logw, "recallmem: session %s private=%d redaction off (local base_url)\n", h.SessionID, private)
 	}
 	turns = trimTail(turns, cfg.MaxTokens)
 	summary, err := chatComplete(ctx, cfg, summaryPrompt, renderTurns(turns))

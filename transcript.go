@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -120,6 +121,29 @@ func parseCodex(r io.Reader) ([]Turn, error) {
 		}
 	})
 	return turns, err
+}
+
+// privateRe matches a <private> span, case-insensitive and multi-line. An
+// unclosed tag hides to the end of its turn.
+var privateRe = regexp.MustCompile(`(?is)<private>.*?(?:</private>|\z)`)
+
+// hidePrivate removes <private> spans from every turn before anything else sees
+// the text. Turns left empty are dropped. It returns the number of spans removed.
+func hidePrivate(turns []Turn) ([]Turn, int) {
+	var kept []Turn
+	n := 0
+	for _, t := range turns {
+		if !strings.Contains(strings.ToLower(t.Text), "<private>") {
+			kept = append(kept, t)
+			continue
+		}
+		n += len(privateRe.FindAllStringIndex(t.Text, -1))
+		t.Text = strings.TrimSpace(privateRe.ReplaceAllString(t.Text, ""))
+		if t.Text != "" {
+			kept = append(kept, t)
+		}
+	}
+	return kept, n
 }
 
 func appendTurn(turns []Turn, role, text string) []Turn {
