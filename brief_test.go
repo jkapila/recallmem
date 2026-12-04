@@ -258,7 +258,7 @@ func TestInjectOrderWithBrief(t *testing.T) {
 		{Type: sessionSummaryType, Title: "Session summary: demo", Content: "## Goal\nShip retry.\n## Next Steps\nWrite tests.\n", CreatedAt: "2026-12-04 07:00:09"},
 		{Type: "decision", Title: "Use httptest fakes", CreatedAt: "2026-12-03 10:00:00"},
 	}
-	want := "## Project brief\n## Overall goal\nShip retry.\n\n" + demoInject
+	want := "## Project brief\n### Overall goal\nShip retry.\n\n" + demoInject
 	if got, _ := renderInject(obs, defaultConfig()); got != want {
 		t.Fatalf("inject =\n%q\nwant\n%q", got, want)
 	}
@@ -356,7 +356,7 @@ func TestInjectUsesLocalBriefWhenEngramHasNone(t *testing.T) {
 	if code := run([]string{"show", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("show = %d, stderr=%s", code, errOut.String())
 	}
-	if !strings.HasPrefix(out.String(), "## Project brief\n## Overall goal\nLOCAL INJECT BRIEF\n") {
+	if !strings.HasPrefix(out.String(), "## Project brief\n### Overall goal\nLOCAL INJECT BRIEF\n") {
 		t.Fatalf("show lacks the local brief first: %q", out.String())
 	}
 }

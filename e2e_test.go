@@ -111,6 +111,10 @@ func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Serve
 // isolateEnv points HOME, XDG dirs, config and engram at temp locations.
 func isolateEnv(t *testing.T, llmURL, engramURL string) (statePath string) {
 	t.Helper()
+	// The short-session skip is tested on its own; the other tests use small fixtures.
+	oldMin := minSummaryTokens
+	minSummaryTokens = 0
+	t.Cleanup(func() { minSummaryTokens = oldMin })
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))

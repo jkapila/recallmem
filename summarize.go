@@ -44,6 +44,10 @@ Use a tag only when the item fits it, and only for items that matter later. Writ
 Keep the whole note under 300 words. Do not invent facts that are not in the transcript.
 `
 
+// minSummaryTokens is the least new conversation text (estimated tokens) worth a
+// summary. A variable so tests can set it to 0.
+var minSummaryTokens = 200
+
 // errSkip means the session is left unsummarized on purpose. It is not marked
 // done, so it can be summarized later.
 type errSkip struct{ reason string }
@@ -96,8 +100,9 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 		return err
 	}
 	turns, private := hidePrivate(turns)
-	if len(turns) == 0 {
-		return markDone(statePath, h.SessionID) // nothing to say; do not retry
+	if n := estimateTokens(turns); len(turns) == 0 || n < minSummaryTokens {
+		fmt.Fprintf(logw, "recallmem: session %s: skipped, too short (%d tokens)\n", h.SessionID, n)
+		return markDone(statePath, h.SessionID) // nothing worth a summary; do not retry
 	}
 	project, err := eng.projectFor(h.CWD)
 	if err != nil {

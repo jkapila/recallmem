@@ -124,7 +124,7 @@ func loadConfigOrDefault(stderr io.Writer, who string) Config {
 func renderInject(obs []observation, cfg Config) (string, int) {
 	var head []string // each block ends with ""
 	if b := newestBrief(obs); b != "" {
-		head = append(head, "## Project brief", cutBrief(stripSeen(b), cfg.Inject.BriefBytes), "")
+		head = append(head, "## Project brief", cutBrief(demoteHeadings(stripSeen(b)), cfg.Inject.BriefBytes), "")
 	}
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
@@ -192,6 +192,19 @@ func cutText(s string, n int) string {
 		return s
 	}
 	return truncateBytes(s, n-len(" "+trimmedMark)) + " " + trimmedMark
+}
+
+// demoteHeadings turns each "## X" line of a brief into "### X", so the brief sits
+// under the "## Project brief" heading. Last session needs no change: its headings are
+// already "###" and summarySections never keeps a "#" line as text.
+func demoteHeadings(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "## ") {
+			lines[i] = "#" + l
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // cutBrief fits a brief to n bytes for injection. It cuts at a bullet boundary and

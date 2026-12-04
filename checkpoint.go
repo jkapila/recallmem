@@ -346,6 +346,11 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 		st.Checkpointed = now().UTC().Format(time.RFC3339)
 		return saveSession(dir, h.SessionID, st)
 	}
+	if n := estimateTokens(turns); n < minSummaryTokens {
+		// Too little to summarize yet. The offset stays, so the text is kept for the next checkpoint.
+		fmt.Fprintf(logw, "recallmem: session %s: skipped, too short (%d tokens)\n", h.SessionID, n)
+		return nil
+	}
 	project, err := eng.projectFor(h.CWD)
 	if err != nil {
 		return err
