@@ -60,3 +60,13 @@ The engram coupling is small: engram.go has 5 calls (projectFor, recentObservati
 3. Add other stores (Cognee, Qdrant, mem0, ...) only when someone asks, each as a small adapter.
 Validation: the same test suite runs against every store (fake engram server, files store in a temp dir); one week of live use on the files store must give the same probe answers as engram.
 Public or private: keep it private while using it daily for 2-4 weeks with ratings. Go public once the store interface and the files store exist, the history rewrite is done, and the ratings show it helps.
+
+## Planned next: canary and off switch (do these before the viewer)
+
+- Canary: inject adds one last line, `recallmem-id: <6 chars>`, a short id that changes per inject and is saved in last-inject-<agent>.md and the session state. Test: ask the agent "what is the recallmem-id?". The right id means RecallMem's text reached it; a wrong or missing one means it did not (hook not run, trimmed, or ignored). Cost: one line.
+- Off switch: `RECALLMEM_OFF=1` in the environment, or `[inject] enabled = false` in config, makes inject print nothing (summaries and checkpoints keep running, so memory still grows). Log "inject off" so the test is visible in summarize.log.
+- A/B run: same probe prompt, same project, RecallMem on vs off, other layers (engram hook, agentmemory, ponytail map) unchanged; record the answers with `recallmem rate`.
+
+## Roadmap note: hooks vs MCP
+
+Hooks stay the core: memory must arrive without the agent asking, and writing memory must cost the agent nothing. Do not build a memory-search MCP: engram (and any future store) already has one. Add a small MCP server only with the code map (phase 4), for on-demand lookups an agent asks for (where is X defined, what changed in file Y); offer the same queries as CLI commands first, since every target agent can run shell commands.
