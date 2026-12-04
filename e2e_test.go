@@ -22,6 +22,7 @@ type fakeServers struct {
 	observations []map[string]any
 	sessions     []map[string]any
 	projectCwd   string
+	recent       []map[string]any // rows served by GET /observations/recent
 }
 
 func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Server) {
@@ -63,12 +64,18 @@ func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Serve
 		w.WriteHeader(http.StatusCreated)
 		io.WriteString(w, `{"id":1}`)
 	})
-	mux.HandleFunc("/context", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("project") != "demo" || r.URL.Query().Get("compact") != "1" {
+	mux.HandleFunc("/observations/recent", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("project") != "demo" || r.URL.Query().Get("limit") == "" {
 			http.Error(w, `{"error":"bad query"}`, http.StatusBadRequest)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"context": "## Memory from Previous Sessions\n- summary one"})
+		fs.mu.Lock()
+		rows := fs.recent
+		fs.mu.Unlock()
+		if rows == nil {
+			rows = []map[string]any{}
+		}
+		json.NewEncoder(w).Encode(rows)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -183,8 +190,22 @@ func TestSummarizeRunKeepsSessionWhenEngramIsDown(t *testing.T) {
 	}
 }
 
+// demoRows is what engram would return for project "demo", newest first.
+func demoRows() []map[string]any {
+	return []map[string]any{
+		{"type": "session_summary", "title": "Session summary: demo", "created_at": "2026-12-04 07:00:09",
+			"content": "## Goal\nShip retry.\n## Next Steps\nWrite tests.\n"},
+		{"type": "decision", "title": "Use httptest fakes", "created_at": "2026-12-03 10:00:00", "content": "x"},
+	}
+}
+
+const demoInject = "## Last session\n### Goal\nShip retry.\n\n### Next steps\nWrite tests.\n\n" +
+	"## Recent memory\n- [session_summary] Session summary: demo (2026-12-04)\n" +
+	"- [decision] Use httptest fakes (2026-12-03)\n"
+
 func TestInjectEndToEnd(t *testing.T) {
-	_, srv := newFakeServers(t, "")
+	fake, srv := newFakeServers(t, "")
+	fake.recent = demoRows()
 	isolateEnv(t, srv.URL, srv.URL)
 
 	var out, errOut bytes.Buffer
@@ -192,9 +213,56 @@ func TestInjectEndToEnd(t *testing.T) {
 	if code := run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
 		t.Fatalf("inject = %d, stderr=%s", code, errOut.String())
 	}
-	if out.String() != "## Memory from Previous Sessions\n- summary one" {
-		t.Fatalf("stdout = %q", out.String())
+	if out.String() != demoInject {
+		t.Fatalf("stdout = %q\nwant   %q", out.String(), demoInject)
 	}
+	saved, err := os.ReadFile(lastInjectFile(t, "claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved) != demoInject {
+		t.Fatalf("last-inject file = %q, want exactly the printed text", saved)
+	}
+}
+
+func TestShowPrintsWithoutWritingLastInject(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.recent = demoRows()
+	isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(`{"session_id":"s-claude-1","cwd":"/work/demo"}`)
+	if code := run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
+		t.Fatalf("inject = %d", code)
+	}
+	fake.mu.Lock()
+	fake.recent = []map[string]any{{"type": "bugfix", "title": "other", "created_at": "2026-12-04 00:00:00"}}
+	fake.mu.Unlock()
+
+	out.Reset()
+	if code := run([]string{"show", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("show = %d, stderr=%s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "- [bugfix] other (2026-12-04)") {
+		t.Fatalf("show did not print the current engram state: %q", out.String())
+	}
+	saved, err := os.ReadFile(lastInjectFile(t, "claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved) != demoInject {
+		t.Fatalf("show overwrote last-inject file: %q", saved)
+	}
+}
+
+// lastInjectFile is where inject writes for an agent, inside the isolated state dir.
+func lastInjectFile(t *testing.T, agent string) string {
+	t.Helper()
+	p, err := userDir("XDG_STATE_HOME", "", "recallmem", "last-inject-"+agent+".md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestInjectSilentWhenEngramIsDown(t *testing.T) {

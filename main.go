@@ -11,6 +11,7 @@ import (
 const usage = `usage:
   recallmem summarize --agent claude|codex   (hook: SessionEnd; reads hook JSON on stdin)
   recallmem inject    --agent claude|codex   (hook: SessionStart; prints context to stdout)
+  recallmem show      [--cwd DIR]            (prints what inject would print, for humans)
   recallmem summarize-run ...                 (internal: run detached by summarize)
 `
 
@@ -34,6 +35,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdSummarizeRun(args[1:], stderr)
 	case "inject":
 		return cmdInject(args[1:], stdin, stdout, stderr)
+	case "show":
+		return cmdShow(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2

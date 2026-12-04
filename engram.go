@@ -16,9 +16,6 @@ import (
 // defaultEngramURL is where engram 3.7.x serves its HTTP API by default.
 const defaultEngramURL = "http://localhost:7437"
 
-// engramContextBytes is the cap for the context injected at session start.
-const engramContextBytes = 6000
-
 type engram struct {
 	base string
 	http *http.Client
@@ -48,21 +45,24 @@ func (e *engram) projectFor(cwd string) (string, error) {
 	return out.Project, nil
 }
 
-// contextFor returns engram's compact context for a project, capped to engramContextBytes.
-func (e *engram) contextFor(project string) (string, error) {
-	var out struct {
-		Context string `json:"context"`
+// observation is one row of engram's /observations/recent response.
+type observation struct {
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Content   string `json:"content"`
+	CreatedAt string `json:"created_at"`
+}
+
+// recentObservations returns the project's newest observations of every type,
+// newest first. engram ignores the type filter on /observations, so callers
+// filter by type here.
+func (e *engram) recentObservations(project string, limit int) ([]observation, error) {
+	var out []observation
+	q := url.Values{"project": {project}, "limit": {fmt.Sprint(limit)}}
+	if err := e.getJSON("/observations/recent", q, &out); err != nil {
+		return nil, err
 	}
-	q := url.Values{
-		"project":   {project},
-		"compact":   {"1"},
-		"pinned":    {"20"},
-		"max_bytes": {fmt.Sprint(engramContextBytes)},
-	}
-	if err := e.getJSON("/context", q, &out); err != nil {
-		return "", err
-	}
-	return truncateBytes(out.Context, engramContextBytes), nil
+	return out, nil
 }
 
 // saveSummary registers the session with engram, then upserts its summary
