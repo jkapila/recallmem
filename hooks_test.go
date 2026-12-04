@@ -92,7 +92,7 @@ func TestHooksInstallIntoMissingFile(t *testing.T) {
 	if se["command"] != exe+" summarize --agent claude" || se["timeout"] != json.Number("5") {
 		t.Fatalf("summarize entry = %v", se)
 	}
-	if !strings.Contains(out, "SessionStart (inject): installed") || !strings.Contains(out, "SessionEnd (summarize): installed") {
+	if !strings.Contains(out, "SessionStart (inject): installed") || !strings.Contains(out, "Stop (checkpoint): installed") || !strings.Contains(out, "SessionEnd (summarize): installed") {
 		t.Fatalf("stdout:\n%s", out)
 	}
 	if strings.Contains(out, "trust") {
@@ -367,14 +367,14 @@ func TestHooksBackupIsTheLatestOriginal(t *testing.T) {
 func TestHooksStatus(t *testing.T) {
 	hooksHome(t)
 	out, _, code := runHooks(t, "status", "--agent", "claude")
-	if code != 0 || !strings.Contains(out, "(file does not exist)") || strings.Count(out, "not installed") != 2 {
+	if code != 0 || !strings.Contains(out, "(file does not exist)") || strings.Count(out, "not installed") != 3 {
 		t.Fatalf("status before install = %d:\n%s", code, out)
 	}
 	if _, _, code := runHooks(t, "install", "--agent", "claude"); code != 0 {
 		t.Fatal("install failed")
 	}
 	out, _, _ = runHooks(t, "status", "--agent", "claude")
-	if strings.Count(out, ": installed") != 2 || strings.Contains(out, "not installed") {
+	if strings.Count(out, ": installed") != 3 || strings.Contains(out, "not installed") {
 		t.Fatalf("status after install:\n%s", out)
 	}
 }

@@ -193,10 +193,11 @@ func checkHooks(r *doctorReport) {
 		}
 		inject := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "inject") })
 		summarize := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "summarize") })
-		if inject && summarize {
-			r.line("✓", fmt.Sprintf("hooks %s: inject and summarize registered in %s", h.agent, h.path))
+		checkpoint := slices.ContainsFunc(cmds, func(c string) bool { return isRecallMemCmd(c, "checkpoint") })
+		if inject && summarize && checkpoint {
+			r.line("✓", fmt.Sprintf("hooks %s: inject, checkpoint and summarize registered in %s", h.agent, h.path))
 		} else {
-			r.line("!", fmt.Sprintf("hooks %s: not installed (inject: %s, summarize: %s) in %s", h.agent, yesNo(inject), yesNo(summarize), h.path))
+			r.line("!", fmt.Sprintf("hooks %s: not installed (inject: %s, checkpoint: %s, summarize: %s) in %s", h.agent, yesNo(inject), yesNo(checkpoint), yesNo(summarize), h.path))
 		}
 	}
 }
