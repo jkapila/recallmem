@@ -86,3 +86,4 @@ Order to follow: use it daily, add canary and off switch, pause agentmemory for 
 | Measuring plan shipped (canary, off switch, `rate`, version stamp) | Shows it helps; that is what makes people try it |
 | Git history rewrite (drop the committed binary), then version tags | Clean first push |
 | Doctor: show the Antigravity sweep line only for folders AGY has used | Today it warns "has not run" in folders AGY never opened |
+| Package layout: `cmd/recallmem/main.go` plus `internal/` packages (store, hooks/agents, transcript, redact, llm, inject, brief) instead of 40+ files in one root package | Readable for contributors; do it together with the store interface, which creates the first real package boundary |
