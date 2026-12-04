@@ -200,7 +200,7 @@ func demoRows() []map[string]any {
 }
 
 const demoInject = "## Last session\n### Goal\nShip retry.\n\n### Next steps\nWrite tests.\n\n" +
-	"## Recent memory\n- [session_summary] Session summary: demo (2026-12-04)\n" +
+	"## Recent memory\n" +
 	"- [decision] Use httptest fakes (2026-12-03)\n"
 
 func TestInjectEndToEnd(t *testing.T) {

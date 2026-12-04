@@ -92,7 +92,7 @@ func buildInject(eng *engram, cwd string) (string, error) {
 }
 
 // renderInject builds "Last session" from the newest session summary, then
-// "Recent memory" from the newest observation titles of any type.
+// "Recent memory" from the newest observation titles other than session summaries.
 func renderInject(obs []observation) string {
 	var lines []string
 	for _, o := range obs {
@@ -115,6 +115,10 @@ func renderInject(obs []observation) string {
 	for _, o := range obs {
 		if len(recent) == recentMemoryCount {
 			break
+		}
+		// Summary titles are generic ("Session summary: <project>"); the newest one is shown above.
+		if o.Type == sessionSummaryType {
+			continue
 		}
 		recent = append(recent, memoryLine(o))
 	}
