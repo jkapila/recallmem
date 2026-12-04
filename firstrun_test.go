@@ -208,3 +208,30 @@ func TestFirstRunAntigravityInjectSteps(t *testing.T) {
 		t.Fatalf("systemMessage = %q", got)
 	}
 }
+
+// doctor lists each asked-but-undecided project and says which are denied.
+func TestDoctorListsUndecidedAndDenied(t *testing.T) {
+	isolateEnv(t, closedURL(t), closedURL(t))
+	for name, rec := range map[string]projectRecord{
+		"waiting": {Asked: "2026-12-04"},
+		"refused": {Asked: "2026-12-03", Decision: decisionDenied},
+		"yes":     {Decision: decisionAllowed},
+	} {
+		if err := updateProject(name, func(r *projectRecord) { *r = rec }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	r := &doctorReport{out: &buf}
+	checkFirstRun(r)
+	got := buf.String()
+	if !strings.Contains(got, "! projects: waiting was asked on 2026-12-04 and is undecided") {
+		t.Fatalf("undecided project not listed:\n%s", got)
+	}
+	if !strings.Contains(got, "✓ projects: refused is denied") {
+		t.Fatalf("denied project not listed:\n%s", got)
+	}
+	if strings.Contains(got, "yes") || r.failed {
+		t.Fatalf("allowed project listed, or doctor failed:\n%s", got)
+	}
+}

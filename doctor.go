@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,6 +70,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	checkPrivacy(r, cfg, project, perr == nil)
 	checkHooks(r)
 	checkSweep(r, *cwd)
+	checkFirstRun(r)
 	checkRuns(r)
 
 	if r.failed {
@@ -323,6 +325,29 @@ func checkRuns(r *doctorReport) {
 	for _, f := range files {
 		if fi, err := os.Stat(f); err == nil {
 			r.raw(fmt.Sprintf("%s  %s", f, fi.ModTime().Format("2006-01-02 15:04:05")))
+		}
+	}
+}
+
+// checkFirstRun lists, for each project in projects.json, the ones asked and not yet
+// decided (a warning), and the denied ones. Nothing is reported for an allowed project.
+func checkFirstRun(r *doctorReport) {
+	path, err := projectsPath()
+	if err != nil {
+		return
+	}
+	m, err := loadProjects(path)
+	if err != nil {
+		r.line("!", "projects: "+err.Error())
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		rec := m[name]
+		switch {
+		case rec.Decision == decisionDenied:
+			r.line("✓", fmt.Sprintf("projects: %s is denied; RecallMem does not ask again", name))
+		case rec.Decision == "" && rec.Asked != "":
+			r.line("!", fmt.Sprintf("projects: %s was asked on %s and is undecided (recallmem allow %s, or recallmem deny %s)", name, rec.Asked, name, name))
 		}
 	}
 }
