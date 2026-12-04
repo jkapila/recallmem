@@ -3,10 +3,26 @@
 Local, low-token project memory for coding agents (Claude Code, Codex, Antigravity, oh-my-pi), built on [engram](https://github.com/Gentleman-Programming/engram).
 
 At the start of a session, a coding agent knows what happened in the project before. RecallMem
-summarizes finished sessions with a cheap LLM and saves the summaries to engram, which injects them at the
+summarizes finished sessions with a cheap LLM and saves the summaries to engram; RecallMem injects them at the
 next session start. The main agent spends no tokens on memory.
 
 Status: phase 1 is done (Claude Code and Codex CLI). Phase 2 (Antigravity, oh-my-pi, pi, `retry`, PostToolUse checkpoints) is in progress. See [SPEC.md](docs/SPEC.md). One Go binary, standard library only, plus the `sqlite3` CLI for Antigravity.
+
+```text
+  coding agent session                      background, no agent tokens
+ ┌────────────────────────┐   hooks    ┌─────────────────────────────┐
+ │ Claude Code / Codex /  │──────────► │ recallmem summarize/checkpt │
+ │ Antigravity / omp / pi │            │  read transcript (text only)│
+ └───────────▲────────────┘            │  drop <private>, redact     │
+             │                         │  cheap LLM: summary + brief │
+             │ session start           └──────────────┬──────────────┘
+             │ recallmem inject                       │ save
+             │ (brief, last session,                  ▼
+             │  repo now, recent titles)     ┌──────────────────┐
+             └───────────────────────────────│ engram (local)   │
+                                             │ + local brief    │
+                                             └──────────────────┘
+```
 
 ## Install
 
@@ -95,6 +111,21 @@ A warning goes to stderr when `inject.max_bytes` is smaller than `inject.brief_b
 
 ## Privacy
 
+```text
+ session text ─► base_url is localhost? ── yes ──► summarize locally
+                        │ no (e.g. OpenRouter)
+                        ▼
+              project in remote_projects? ── no ──► skip, log, send nothing
+                        │ yes
+                        ▼
+              drop <private>…</private>, redact secrets and PII
+              unterminated PEM key? ── yes ──► skip (fail closed)
+                        │ no
+                        ▼
+              send to the remote LLM
+```
+
+
 Summaries are made from the transcript's user and assistant text. Tool calls and tool output are never sent.
 **A remote `base_url` (for example OpenRouter) sends the redacted transcript text off this machine.**
 With a local model (the default), nothing leaves the machine.
@@ -143,6 +174,20 @@ recallmem hooks install --agent pi          # extension in ~/.pi/agent/extension
 ```
 
 ### Hook matrix
+
+```text
+  session ▏──────────────── work ────────────────▏ end
+          │                                       │
+  start   inject: print memory   each tool call / turn      end
+          (+ sweep on AGY)       checkpoint: cheap check,    summarize:
+                                 rolling summary when due    final summary
+                                                             + brief update
+  Claude, Codex   SessionStart   PostToolUse, Stop           SessionEnd
+  Antigravity     SessionStart   PostToolUse, Stop           (none: the next
+                                                              start's sweep)
+  omp, pi         session_start  turn_end                    session_shutdown
+```
+
 
 Each row is an event and the RecallMem command it runs. "none" means the agent has no such event.
 
@@ -246,6 +291,22 @@ the error names that file.
 
 ## First session in a new project
 
+```text
+ session start ─► project has memory? ── yes ──► normal inject
+                        │ no (engram up, 0 memories, no brief)
+                        ▼
+                  denied before? ── yes ──► print nothing
+                        │ no
+                        ▼
+      local LLM, listed in remote_projects, or auto_allow_new?
+             │ yes                                │ no
+             ▼                                    ▼
+   tell agent: memory starts now        agent asks you once per session:
+   starter brief from README,           allow redacted summaries?
+   AGENTS.md, CLAUDE.md (bg)            recallmem allow X | recallmem deny X
+```
+
+
 When engram has no memory for a project (no observations and no local brief), the first session gets a short
 `## RecallMem` block instead of nothing. What it says depends on the endpoint:
 
@@ -312,6 +373,18 @@ Set `RECALLMEM_INNER=1` and every subcommand exits 0 at once. Set it in any agen
 starts, so that session's own hooks do not recurse.
 
 ## Check the setup
+
+```text
+ ~/.config/recallmem/config.toml          settings, remote_projects
+ ~/.local/state/recallmem/
+   last-inject-<agent>.md                 exactly what the agent was given
+   summarize.log                          every summary, skip and error
+   sessions/<id>.json                     per-session offsets, failures (retry)
+   projects.json                          first-session asks, allow/deny
+   brief-<project>.md                     local copy of the project brief
+ engram (localhost:7437)                  summaries, briefs, other memories
+```
+
 
 `recallmem doctor [--cwd DIR] [--no-llm]` prints one line per check: `✓` ok, `!` warning, `✗` failure.
 It exits 1 if any check fails. The checks cover the config file, engram (`/health`), the project for the
