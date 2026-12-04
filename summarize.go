@@ -279,11 +279,7 @@ func cmdSummarizeRun(args []string, stderr io.Writer) int {
 	defer cancel()
 	h := hookInput{SessionID: *session, CWD: *cwd, TranscriptPath: *transcript}
 	eng := newEngram(10 * time.Second)
-	if *mode == "checkpoint" {
-		err = runCheckpointSummary(ctx, cfg, eng, statePath, *agent, h, *transcript, stderr)
-	} else {
-		err = runSummary(ctx, cfg, eng, statePath, *agent, h, *transcript, stderr)
-	}
+	err = runRecorded(ctx, cfg, eng, statePath, *mode, *agent, h, *transcript, stderr)
 	var skipped errSkip
 	if errors.As(err, &skipped) {
 		return 0 // not a failure; the session stays unmarked

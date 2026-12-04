@@ -18,6 +18,7 @@ const usage = `usage:
   recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
   recallmem brief     [--cwd DIR] [--seed]    (prints the project brief; --seed builds one from past summaries)
   recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
+  recallmem retry [--project P] [--dry-run]  (runs again the sessions whose last attempt failed)
   recallmem hooks install|uninstall|status --agent claude|codex [--dry-run]  (registers the SessionStart/SessionEnd hooks)
 `
 
@@ -53,6 +54,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "redact-check":
 		return cmdRedactCheck(args[1:], stdout, stderr)
+	case "retry":
+		return cmdRetry(args[1:], stdout, stderr)
 	case "hooks":
 		return cmdHooks(args[1:], stdout, stderr)
 	}

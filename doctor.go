@@ -274,6 +274,16 @@ func checkRuns(r *doctorReport) {
 		}
 	}
 
+	if sp, err := statePath(); err == nil {
+		if waiting, err := waitingSessions(sp); err != nil {
+			r.line("!", "retry: "+err.Error())
+		} else if len(waiting) > 0 {
+			r.line("!", fmt.Sprintf("retry: %d sessions waiting for retry (recallmem retry --dry-run lists them)", len(waiting)))
+		} else {
+			r.line("✓", "retry: 0 sessions waiting for retry")
+		}
+	}
+
 	if sp, err := statePath(); err != nil {
 		r.line("!", "done: "+err.Error())
 	} else if st, err := loadState(sp); err != nil {
