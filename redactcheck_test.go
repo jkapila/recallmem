@@ -46,7 +46,7 @@ func TestRedactCheckFileNeverPrintsValues(t *testing.T) {
 	}
 
 	out := checkOutput(t, "--file", path)
-	for _, want := range []string{"per rule: email=1 entropy=1 env:RECALLMEM_TEST_CHECK_TOKEN=1", "<email>", "<entropy>", "<env:RECALLMEM_TEST_CHECK_TOKEN>"} {
+	for _, want := range []string{"per rule: email=1 entropy=1 env:RECALLMEM_TEST_CHECK_TOKEN=1", "<email>", "<entropy>", "<RECALLMEM_TEST_CHECK_TOKEN>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -77,5 +77,32 @@ func TestRedactCheckSeedInput(t *testing.T) {
 	fake.recent = []map[string]any{{"type": "session_summary", "content": "Goal: clean."}}
 	if out := checkOutput(t, "--cwd", "/work/demo"); !strings.Contains(out, "hits: none") {
 		t.Fatalf("clean input should report no hits:\n%s", out)
+	}
+}
+
+// Secrets next to each other must not leak through each other's context.
+func TestRedactCheckNeighbourContextIsMasked(t *testing.T) {
+	const secret = "tok-near-4c3b2a1f0e9d"
+	const email = "jane.doe@example.org"
+	const token = "Tq8mV2zR9kL4pX7wN1bH6cY3sJ0dF5gA8eU2iOwx"
+	t.Setenv("RECALLMEM_TEST_NEAR_TOKEN", secret)
+	resetEnvSecrets()
+	t.Cleanup(resetEnvSecrets)
+	path := filepath.Join(t.TempDir(), "in.txt")
+	// Input that already holds a marker must not be taken for one of ours.
+	text := "[REDACTED:email] " + email + " " + secret + " " + token + "\n"
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := checkOutput(t, "--file", path)
+	if !strings.Contains(out, "hits: 3") || strings.Contains(out, "warning") {
+		t.Fatalf("output:\n%s", out)
+	}
+	for _, value := range []string{email, secret, token} {
+		for i := 0; i+6 <= len(value); i++ {
+			if piece := value[i : i+6]; strings.Contains(out, piece) {
+				t.Fatalf("output shows a piece of a matched value %q:\n%s", piece, out)
+			}
+		}
 	}
 }
