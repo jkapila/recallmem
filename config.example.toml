@@ -16,3 +16,7 @@
 
 # [summarize]
 # max_tokens = 8000                             # transcript budget, about 4 characters per token
+
+# [privacy]
+# remote_projects = ["mltreelib"]               # engram projects allowed to send transcripts to a remote base_url; empty = none
+# redact          = true                        # mask secrets and PII before the LLM call; always on for a remote base_url

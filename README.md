@@ -44,9 +44,30 @@ writes a warning to `~/.local/state/recallmem/summarize.log`. Run `chmod 600` on
 
 ## Privacy
 
-Summaries are made from the transcript's user and assistant text, which can contain code, paths and
-secrets. **A remote `base_url` (for example OpenRouter) sends those transcripts off this machine.**
-Keep the default local endpoint if that is not acceptable. RecallMem does not redact anything.
+Summaries are made from the transcript's user and assistant text. Tool calls and tool output are never sent.
+**A remote `base_url` (for example OpenRouter) sends the redacted transcript text off this machine.**
+With a local model (the default), nothing leaves the machine.
+
+Before the LLM call, RecallMem masks secrets and PII in every turn. Each match becomes `[REDACTED:<rule>]`:
+
+1. **Env values**: the value of any env var whose name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL, AUTH, BEARER or PRIVATE, when the value is at least 8 characters.
+2. **Patterns**: provider keys (OpenAI, OpenRouter, Anthropic, GitHub, AWS, Google, Slack, Stripe), JWTs, `Bearer` and `Authorization:` values, PEM private keys, `key/token/secret/password = "value"` assignments (the name stays), passwords in URLs, email addresses and international phone numbers.
+3. **High-entropy tokens**: a 32+ character random-looking token. Git SHAs, UUIDs, file paths and plain words are not masked.
+
+Redaction is a best effort, not a guarantee. Set `redact = true` (the default) for a local model too, and do not paste secrets into agent sessions.
+
+Config (`[privacy]`):
+
+- `remote_projects`: the engram projects that may use a remote `base_url`. Empty (the default) means no project may.
+- `redact`: default `true`. It cannot be turned off for a remote endpoint.
+
+**Fail closed.** For a remote endpoint, a session is skipped (no LLM call, not marked done, so it can be summarized later) when:
+
+- its project is not in `remote_projects`, or
+- redaction found a PEM private key or a high-entropy token, since a secret may have been missed.
+
+The reason goes to `~/.local/state/recallmem/summarize.log`, with one line per session that counts the hits per rule (no values).
+A local `base_url` (`localhost`, `127.0.0.1` or `::1`) is never skipped.
 
 ## Register the hooks
 
