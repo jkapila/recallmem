@@ -119,6 +119,7 @@ func TestSummarizePolicy(t *testing.T) {
 	const secret = "tok-live-9f8e7d6c5b4a"
 	const email = "jane.doe@example.org"
 	pem := "-----BEGIN " + "PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END " + "PRIVATE KEY-----"
+	pemOpen := "-----BEGIN " + "PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu"
 	const entropy = "Tq8mV2zR9kL4pX7wN1bH6cY3sJ0dF5gA8eU2iOwx"
 	clean := "fix the upload retry with " + email + " and " + secret
 
@@ -138,10 +139,12 @@ func TestSummarizePolicy(t *testing.T) {
 			content: clean, wantSent: true, wantLog: "redaction off", wantDone: true, unredacts: true},
 		{name: "remote project not listed is skipped", remote: true, content: clean,
 			wantSent: false, wantLog: "not in privacy.remote_projects", wantDone: false},
-		{name: "remote listed with PEM is skipped", remote: true, privacy: "[privacy]\nremote_projects = [\"demo\"]\n",
-			content: "here is the key\n" + pem, wantSent: false, wantLog: "pem-private-key found", wantDone: false},
-		{name: "remote listed with entropy token is skipped", remote: true, privacy: "[privacy]\nremote_projects = [\"demo\"]\n",
-			content: "value " + entropy, wantSent: false, wantLog: "entropy found", wantDone: false},
+		{name: "remote listed with complete PEM is sent masked", remote: true, privacy: "[privacy]\nremote_projects = [\"demo\"]\n",
+			content: "here is the key\n" + pem, wantSent: true, wantLog: "pem-private-key=1", wantDone: true},
+		{name: "remote listed with unterminated PEM is skipped", remote: true, privacy: "[privacy]\nremote_projects = [\"demo\"]\n",
+			content: "here is the key\n" + pemOpen, wantSent: false, wantLog: "pem-partial found", wantDone: false},
+		{name: "remote listed with entropy token is sent masked", remote: true, privacy: "[privacy]\nremote_projects = [\"demo\"]\n",
+			content: "value " + entropy, wantSent: true, wantLog: "entropy=1", wantDone: true},
 		{name: "remote listed and clean is sent without secrets", remote: true, privacy: "[privacy]\nremote_projects = [\"demo\"]\n",
 			content: clean, wantSent: true, wantLog: "env:RECALLMEM_TEST_API_TOKEN=1", wantDone: true},
 	}
@@ -183,7 +186,7 @@ func TestSummarizePolicy(t *testing.T) {
 				t.Fatalf("llm called = %v, want %v", sent, tt.wantSent)
 			}
 			if tt.wantSent && !tt.unredacts {
-				for _, leak := range []string{secret, email} {
+				for _, leak := range []string{secret, email, entropy, "MIIBOgIBAAJB"} {
 					if strings.Contains(body, leak) {
 						t.Errorf("llm request body contains %q", leak)
 					}

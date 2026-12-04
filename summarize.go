@@ -91,9 +91,9 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 			hits = append(hits, found...)
 		}
 		fmt.Fprintf(logw, "recallmem: session %s private=%d redacted: %s\n", h.SessionID, private, hitSummary(hits))
-		// Fail closed: a remote endpoint gets nothing when redaction may have missed a secret.
+		// Fail closed only for an unterminated PEM key: masking may have cut it short. Other hits are already masked.
 		for _, rule := range hits {
-			if remote && (rule == "entropy" || rule == "pem-private-key") {
+			if remote && rule == "pem-partial" {
 				return skip(logw, h.SessionID, "remote base_url and redaction unsure ("+rule+" found)")
 			}
 		}

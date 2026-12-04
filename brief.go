@@ -117,7 +117,7 @@ func cleanBrief(reply string) (string, error) {
 }
 
 // redactForLLM applies the privacy policy to text about to leave for the LLM.
-// For a remote endpoint it fails closed on a PEM key or an entropy token.
+// For a remote endpoint it fails closed on an unterminated PEM key only.
 func redactForLLM(cfg Config, text string) (string, []string, error) {
 	remote := !cfg.isLocal()
 	if !cfg.Redact && !remote {
@@ -125,7 +125,7 @@ func redactForLLM(cfg Config, text string) (string, []string, error) {
 	}
 	text, hits := redact(text)
 	for _, rule := range hits {
-		if remote && (rule == "entropy" || rule == "pem-private-key") {
+		if remote && rule == "pem-partial" {
 			return "", hits, fmt.Errorf("redaction unsure (%s found), brief not updated", rule)
 		}
 	}

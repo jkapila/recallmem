@@ -36,7 +36,7 @@ func TestRedactPatternRules(t *testing.T) {
 		{"bearer", "send Bearer " + fakeBody, "bearer", "Bearer [REDACTED:bearer]", fakeBody},
 		{"authorization", "Authorization: Basic dXNlcjpwYXNzd29yZA==", "authorization", "Authorization: [REDACTED:authorization]", "dXNlcjpwYXNz"},
 		{"pem block", pem, "pem-private-key", "[REDACTED:pem-private-key]", "MIIBOgIBAAJB"},
-		{"pem truncated", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA", "pem-private-key", "[REDACTED:pem-private-key]", "b3BlbnNzaC"},
+		{"pem truncated", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA", "pem-partial", "[REDACTED:pem-partial]", "b3BlbnNzaC"},
 		{"url credentials", "postgres://admin:hunter2pass@db.internal/app", "url-credentials", "postgres://[REDACTED:url-credentials]@db.internal/app", "hunter2pass"},
 		{"toml assignment", `api_key = "` + fakeBody + `"`, "assignment", `api_key = "[REDACTED:assignment]"`, fakeBody},
 		{"json assignment", `{"password": "` + fakeBody + `"}`, "assignment", `"password": "[REDACTED:assignment]"`, fakeBody},

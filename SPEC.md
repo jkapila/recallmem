@@ -70,7 +70,7 @@ Local is the default. A remote endpoint sends transcripts off the machine, so th
 
 ### Privacy
 
-Transcript text is redacted before trimming and before the LLM call (layers: env values, pattern rules, high-entropy tokens; rule names are logged, never values). Config `[privacy]`: `remote_projects` is the allow-list for a non-local `base_url`; `redact` is on by default and forced on for a remote endpoint. A remote endpoint skips a session (not marked done) when the project is not listed, or when a PEM block or entropy token is found after redaction. Local means `localhost`, `127.0.0.1` or `::1`.
+Transcript text is redacted before trimming and before the LLM call (layers: env values, pattern rules, high-entropy tokens; rule names are logged, never values). Config `[privacy]`: `remote_projects` is the allow-list for a non-local `base_url`; `redact` is on by default and forced on for a remote endpoint. A remote endpoint skips a session (not marked done) when the project is not listed, or when an unterminated PEM private key (BEGIN with no END) is found after redaction. A complete PEM block or an entropy token is masked and sent like any other match. Local means `localhost`, `127.0.0.1` or `::1`.
 
 Config `[privacy]` and the `<private>` tags: text between `<private>` and `</private>` is removed from the transcript before
 redaction and is never sent or stored. An unclosed tag hides to the end of its turn.

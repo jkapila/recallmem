@@ -53,7 +53,9 @@ type rule struct {
 }
 
 var patternRules = []rule{
-	{"pem-private-key", regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)`), "[REDACTED:pem-private-key]"},
+	{"pem-private-key", regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), "[REDACTED:pem-private-key]"},
+	// Runs after pem-private-key: what is left is a BEGIN line with no END, so masking may be incomplete.
+	{"pem-partial", regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*\z`), "[REDACTED:pem-partial]"},
 	{"url-credentials", regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@`), "${1}[REDACTED:url-credentials]@"},
 	{"bearer", regexp.MustCompile(`(?i)(bearer)\s+[A-Za-z0-9._~+/=-]{8,}`), "${1} [REDACTED:bearer]"},
 	{"authorization", regexp.MustCompile(`(?i)(authorization:)[ \t]*[^\r\n]+`), "${1} [REDACTED:authorization]"},

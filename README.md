@@ -61,10 +61,10 @@ Before the LLM call, RecallMem masks secrets and PII in every turn. Each match b
 
 1. **Env values**: the value of any env var whose name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL, AUTH, BEARER or PRIVATE, when the value is at least 8 characters.
 2. **Patterns**: provider keys (OpenAI, OpenRouter, Anthropic, GitHub, AWS, Google, Slack, Stripe), JWTs, `Bearer` and `Authorization:` values, PEM private keys, `key/token/secret/password = "value"` assignments (the name stays), passwords in URLs, email addresses and international phone numbers.
-3. **High-entropy tokens**: a 32+ character random-looking token. Git SHAs, UUIDs, file paths and plain words are not masked.
+3. **High-entropy tokens**: a 32+ character random-looking token. Git SHAs, UUIDs, file paths and plain words are not masked. A masked token is gone before the LLM call, so the text is still sent.
 
 The project brief call sends the current brief and the new summary through the same redaction. For a remote endpoint, a brief call is skipped
-(and logged) when redaction finds a PEM key or a high-entropy token.
+(and logged) when redaction finds an unterminated PEM key.
 
 Redaction is a best effort, not a guarantee. Set `redact = true` (the default) for a local model too, and do not paste secrets into agent sessions.
 
@@ -76,7 +76,9 @@ Config (`[privacy]`):
 **Fail closed.** For a remote endpoint, a session is skipped (no LLM call, not marked done, so it can be summarized later) when:
 
 - its project is not in `remote_projects`, or
-- redaction found a PEM private key or a high-entropy token, since a secret may have been missed.
+- redaction found an unterminated PEM private key (a BEGIN line with no END), since masking may have cut it short.
+
+A complete PEM block or an entropy token is masked like any other match, and the text is sent. Masking has already removed the value.
 
 The reason goes to `~/.local/state/recallmem/summarize.log`, with one line per session that counts the hits per rule (no values).
 A local `base_url` (`localhost`, `127.0.0.1` or `::1`) is never skipped.

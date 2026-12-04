@@ -124,9 +124,9 @@ func TestBriefFailureKeepsSummary(t *testing.T) {
 	}
 }
 
-func TestBriefSkippedWhenRedactionUnsure(t *testing.T) {
+// The summary reply carries a token; the remote brief call must get it masked.
+func TestBriefSentWithEntropyMasked(t *testing.T) {
 	const entropy = "Tq8mV2zR9kL4pX7wN1bH6cY3sJ0dF5gA8eU2iOwx"
-	// The summary itself carries a high-entropy token, so a remote brief call must not go out.
 	fake, srv := newFakeServers(t, "## Goal\nkey "+entropy+"\n")
 	old := http.DefaultClient.Transport
 	http.DefaultClient.Transport = remoteTransport{target: srv.URL}
@@ -135,14 +135,41 @@ func TestBriefSkippedWhenRedactionUnsure(t *testing.T) {
 	appendConfig(t, "[privacy]\nremote_projects = [\"demo\"]\n")
 
 	logText := runSummarize(t, "s-1", claudeTranscript(t, "clean prompt"))
-	if !strings.Contains(logText, "brief not updated") || !strings.Contains(logText, "entropy") {
+	if strings.Contains(logText, "brief not updated") || !strings.Contains(logText, "entropy=1") {
+		t.Errorf("log = %q", logText)
+	}
+	fake.mu.Lock()
+	briefBodies := append([]string(nil), fake.briefBodies...)
+	fake.mu.Unlock()
+	if len(briefBodies) != 1 {
+		t.Fatalf("brief calls = %d, want 1", len(briefBodies))
+	}
+	if strings.Contains(briefBodies[0], entropy) {
+		t.Fatalf("brief request to remote endpoint still holds the entropy token")
+	}
+	if n := len(observationsOfType(fake, sessionSummaryType)); n != 1 {
+		t.Fatalf("summary saved = %d, want 1", n)
+	}
+}
+
+// An unterminated PEM key in the summary may be only partly masked, so a remote brief call must not go out.
+func TestBriefSkippedWhenPEMUnterminated(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nkey\n-----BEGIN "+"PRIVATE KEY-----\nMIIBOgIBAAJB\n")
+	old := http.DefaultClient.Transport
+	http.DefaultClient.Transport = remoteTransport{target: srv.URL}
+	t.Cleanup(func() { http.DefaultClient.Transport = old })
+	isolateEnv(t, remoteHost, srv.URL)
+	appendConfig(t, "[privacy]\nremote_projects = [\"demo\"]\n")
+
+	logText := runSummarize(t, "s-1", claudeTranscript(t, "clean prompt"))
+	if !strings.Contains(logText, "brief not updated") || !strings.Contains(logText, "pem-partial") {
 		t.Errorf("log = %q", logText)
 	}
 	fake.mu.Lock()
 	briefCalls := len(fake.briefBodies)
 	fake.mu.Unlock()
 	if briefCalls != 0 {
-		t.Fatalf("brief sent to remote endpoint despite entropy token")
+		t.Fatalf("brief sent to remote endpoint despite an unterminated PEM key")
 	}
 	if n := len(observationsOfType(fake, sessionSummaryType)); n != 1 {
 		t.Fatalf("summary saved = %d, want 1", n)
