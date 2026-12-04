@@ -4,9 +4,9 @@ Snapshot for any agent (Claude, Codex, Antigravity) picking up this repo. Update
 
 ## Current state
 
-- Go, standard library only, one binary (`package main` at the repo root).
+- Go, standard library only, one binary (`cmd/recallmem` plus `internal/` packages; layout in AGENTS.md).
 - Local commits on `main`. Nothing is pushed. The user pushes.
-- Install after changes: `go build -o ~/.local/bin/recallmem .` from the repo root.
+- Install after changes: `go build -o ~/.local/bin/recallmem ./cmd/recallmem` from the repo root.
 - Tests: 194 top-level, all pass. Run `go test ./...` outside the Codex sandbox (httptest is blocked there).
 
 Phases (docs/SPEC.md):
@@ -54,8 +54,8 @@ Known caveats:
 
 ## Phase idea: memory backends other than engram
 
-The engram coupling is small: engram.go has 5 calls (projectFor, recentObservations, registerSession, saveSummary, plus the project info lookup), used from about 10 files. Plan:
-1. Put those behind a small `store` interface with no behaviour change; engram stays the default.
+The engram coupling is small and sits in internal/store. Plan:
+1. Done: `store.Store` interface (ProjectFor, ProjectInfo, RecentObservations, RegisterSession, SaveSummary, SaveBrief); engram is the only implementation. `doctor` still uses `*store.Engram` for its health check, and callers still construct it with `store.NewEngram`.
 2. Add a `files` store first: plain markdown under ~/.local/share/recallmem/<project>/ (no server, no dependency). It proves the interface, and it lets someone without engram use RecallMem.
 3. Add other stores (Cognee, Qdrant, mem0, ...) only when someone asks, each as a small adapter.
 Validation: the same test suite runs against every store (fake engram server, files store in a temp dir); one week of live use on the files store must give the same probe answers as engram.
@@ -77,7 +77,7 @@ Order to follow: use it daily, add canary and off switch, pause agentmemory for 
 
 | Gap | Why it matters to someone else |
 |---|---|
-| Files store (no engram needed), behind the store interface | Biggest barrier: people will not adopt engram to try it |
+| Files store (no engram needed), behind `store.Store` | Biggest barrier: people will not adopt engram to try it |
 | Prebuilt binaries (Linux, macOS, Windows) plus `go install` | No Go toolchain needed |
 | Three-command quickstart: install, `recallmem init --agent X`, start a session | The README is thorough but long |
 | Easy no-remote setup (local llama.cpp is already the default) | Privacy-minded users send nothing anywhere |
@@ -86,7 +86,6 @@ Order to follow: use it daily, add canary and off switch, pause agentmemory for 
 | Measuring plan shipped (canary, off switch, `rate`, version stamp) | Shows it helps; that is what makes people try it |
 | Git history rewrite (drop the committed binary), then version tags | Clean first push |
 | Doctor: show the Antigravity sweep line only for folders AGY has used | Today it warns "has not run" in folders AGY never opened |
-| Package layout: `cmd/recallmem/main.go` plus `internal/` packages (store, hooks/agents, transcript, redact, llm, inject, brief) instead of 40+ files in one root package | Readable for contributors; do it together with the store interface, which creates the first real package boundary |
 
 ## Lesson for phase 4 (code map / AST graph), from the user
 Agents do not use a capability unless they are told about it at the start: graphify and code-review-graph were installed for mltreelib, but agents rarely used them, and the mltreelib .codegraph index was deleted on 2026-12-04 for that reason (graphify-out was kept). So the code map must be announced in inject: one or two lines saying it exists and the exact command to call (for example `recallmem map where <symbol>`), plus the few files touched recently. A tool nobody mentions at session start is a tool nobody uses.

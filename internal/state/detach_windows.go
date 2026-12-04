@@ -2,9 +2,7 @@
 
 package state
 
-import (
-	"syscall"
-)
+import "syscall"
 
 // detachAttr starts the child in a new process group, detached from the console.
 func detachAttr() *syscall.SysProcAttr {

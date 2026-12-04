@@ -15,11 +15,21 @@ import (
 
 	"github.com/jkapila/recallmem/internal/brief"
 	"github.com/jkapila/recallmem/internal/config"
+	"github.com/jkapila/recallmem/internal/hooks"
 	"github.com/jkapila/recallmem/internal/inject"
 	"github.com/jkapila/recallmem/internal/state"
 	"github.com/jkapila/recallmem/internal/store"
 	"github.com/jkapila/recallmem/internal/summarize"
 )
+
+// The installer knows its own hook entries by "recallmem" in the command, and this
+// package's test binary is cli.test, so the tests give it the real binary's name.
+func init() {
+	hooks.HookExecutable = func() (string, error) {
+		exe, err := os.Executable()
+		return filepath.Join(filepath.Dir(exe), "recallmem.test"), err
+	}
+}
 
 // fakeServers stands in for the LLM and for engram. It records what it receives.
 type fakeServers struct {

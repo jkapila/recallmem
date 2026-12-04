@@ -66,7 +66,7 @@ func entriesOf(t *testing.T, doc map[string]any, event string) []map[string]any 
 
 func TestHooksInstallIntoMissingFile(t *testing.T) {
 	home := hooksHome(t)
-	exe, _ := os.Executable()
+	exe, _ := hooks.HookExecutable()
 	exe, _ = filepath.Abs(exe)
 
 	out, errOut, code := runHooks(t, "install", "--agent", "claude")

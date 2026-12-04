@@ -9,7 +9,7 @@ Requires a running engram server on `http://localhost:7437` and an OpenAI-compat
 
 ```sh
 cd /mnt/d/Programs/RecallMem
-go build -o ~/.local/bin/recallmem .
+go build -o ~/.local/bin/recallmem ./cmd/recallmem
 ```
 
 Check that `~/.local/bin` is on your PATH in a plain shell: `command -v recallmem`.

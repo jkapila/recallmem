@@ -6,23 +6,25 @@ It is one Go binary, built with the standard library only.
 
 ## Layout
 
-Keep all Go files as package main at the repository root.
-There is no second package requiring cmd/ or internal/.
+The program is cmd/recallmem/main.go; the code is in internal/ packages. The root package
+(embed.go) only embeds config.example.toml and extensions/, because go:embed cannot reach a parent directory.
 
-- Hook entry points: main.go dispatches; hook.go decodes input; checkpoint.go handles rolling summaries.
-- Summarize: summarize.go reads sessions, applies privacy, and launches detached workers; detach_*.go handles platforms.
-- Inject: inject.go builds session-start context, implements show, and writes last-inject snapshots; gitline.go adds the local "Repo now" git block.
-- Brief: brief.go merges and seeds project briefs; fade.go ages memory; sections.go validates reply headings.
-- First session: firstrun.go writes the new-project block and projects.json; starter.go builds the brief from repo docs; allow.go runs allow and deny and edits config.toml.
-- Redaction: redact.go masks secrets and PII; redactcheck.go inspects hits; transcript.go strips private spans.
-- Installer: init.go creates config and coordinates setup; hooks.go, antigravity.go, extension.go install integrations.
-- Agents' transcript readers: transcript.go reads Claude/Codex; antigravity.go reads Antigravity; extension.go reads omp/pi.
-- Sweep: sweep.go finds finished Antigravity conversations using the sqlite3 CLI in read-only mode.
-- Support: config.go parses settings; engram.go calls HTTP; llm.go calls the model; state.go and retry.go track runs.
-- Diagnostics: doctor.go checks config, services, privacy, hooks, and recent runs.
+- internal/cli: subcommand dispatch (cli.go); init.go, doctor.go, allow.go (allow and deny), redactcheck.go.
+- internal/summarize: summarize.go reads sessions and applies privacy; checkpoint.go handles rolling summaries; retry.go tracks failed runs; sweep.go finds finished Antigravity conversations using the sqlite3 CLI in read-only mode.
+- internal/inject: inject.go builds session-start context, implements show, and writes last-inject snapshots; gitline.go adds the local "Repo now" git block; firstrun.go writes the new-project block.
+- internal/brief: brief.go merges and seeds project briefs; fade.go ages memory; starter.go builds the first brief from repo docs.
+- internal/llm: llm.go calls the model; sections.go validates reply headings.
+- internal/redact: masks secrets and PII.
+- internal/transcripts: reads Claude/Codex (transcript.go), Antigravity and omp/pi session files; strips private spans.
+- internal/hooks: hooks.go, antigravity.go, extension.go install integrations.
+- internal/agents: agent names and hook input decoding.
+- internal/store: the Store interface and its only implementation, engram over HTTP.
+- internal/config: parses settings; remote.go edits privacy.remote_projects; write.go writes files atomically.
+- internal/state: done.json, projects.json, and detached runs (detach_*.go handles platforms).
+- internal/textcut: string truncation.
 - Assets: hooks/ contains hook examples; extensions/ contains embedded TypeScript adapters.
 - Guidance: instructions/ contains the agent snippet; docs/ contains design and installation docs.
-- Tests: *_test.go sits beside code; testdata/ holds transcript fixtures.
+- Tests: tests that drive subcommands are in internal/cli; unit tests sit beside their package; testdata/ stays at the root.
 
 Revert any machine change made around RecallMem: [docs/REVERT.md](docs/REVERT.md).
 Read [docs/SPEC.md](docs/SPEC.md) for design decisions and implementation phases.
@@ -45,7 +47,7 @@ Build to a disposable scratch directory, then remove it:
 
 ```sh
 scratch_dir=$(mktemp -d "$PWD/.recallmem-build.XXXXXX")
-go build -o "$scratch_dir/recallmem" .
+go build -o "$scratch_dir/recallmem" ./cmd/recallmem
 rm -r "$scratch_dir"
 ```
 
@@ -69,7 +71,8 @@ rm -r "$scratch_dir"
 - Isolate XDG paths and RecallMem config/state overrides when tests use them.
 - Never let tests touch the real ~/.codex, ~/.claude, ~/.gemini, ~/.omp, ~/.pi, or ~/.local/bin.
 - Use fixture transcripts and fake HTTP servers; tests must not need live LLM or engram services.
-- Never move or rename Go files, hooks/, extensions/, instructions/, or testdata/.
+- Never move or rename hooks/, extensions/, instructions/, testdata/, or config.example.toml.
+- The test binary of a package that checks installed hooks must have "recallmem" in the hook command (see internal/cli/e2e_test.go).
 - Preserve go:embed paths for config.example.toml and the TypeScript extensions.
 - Preserve atomic state writes and session topic keys so retries do not duplicate memory.
 - Never push. Do not stage or commit changes unless the user explicitly authorizes them.

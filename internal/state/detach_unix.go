@@ -2,9 +2,7 @@
 
 package state
 
-import (
-	"syscall"
-)
+import "syscall"
 
 // detachAttr starts the child in its own session, so it survives the hook's exit.
 func detachAttr() *syscall.SysProcAttr {

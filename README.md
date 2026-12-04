@@ -29,9 +29,9 @@ Status: phase 1 is done (Claude Code and Codex CLI). Phase 2 (Antigravity, oh-my
 Requires Go 1.26 and a running engram server (default `http://localhost:7437`).
 
 ```sh
-go install github.com/jkapila/recallmem@latest
+go install github.com/jkapila/recallmem/cmd/recallmem@latest
 # or from a clone:
-go build -o recallmem .
+go build -o recallmem ./cmd/recallmem
 ```
 
 ## Quick start
