@@ -133,6 +133,16 @@ the session is not marked, so a later run can try again. Each summary is saved u
 Set `RECALLMEM_INNER=1` and every subcommand exits 0 at once. Set it in any agent session that a summarizer
 starts, so that session's own hooks do not recurse.
 
+## Check the setup
+
+`recallmem doctor [--cwd DIR] [--no-llm]` prints one line per check: `✓` ok, `!` warning, `✗` failure.
+It exits 1 if any check fails. The checks cover the config file, engram (`/health`), the project for the
+directory, the API key source, the LLM endpoint, the privacy rule for remote endpoints, the agents' hook
+files (read only) and the recent runs.
+
+The router check sends one tiny request (`Reply with OK`, 5 tokens, 20 s timeout). `--no-llm` skips it.
+The key value is never printed.
+
 ## Test
 
 ```sh

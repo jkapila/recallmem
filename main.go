@@ -13,6 +13,7 @@ const usage = `usage:
   recallmem inject    --agent claude|codex   (hook: SessionStart; prints context to stdout)
   recallmem show      [--cwd DIR]            (prints what inject would print, for humans)
   recallmem summarize-run ...                 (internal: run detached by summarize)
+  recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
   recallmem brief     [--cwd DIR] [--seed]    (prints the project brief; --seed builds one from past summaries)
 `
 
@@ -40,6 +41,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdShow(args[1:], stdout, stderr)
 	case "brief":
 		return cmdBrief(args[1:], stdout, stderr)
+	case "doctor":
+		return cmdDoctor(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2

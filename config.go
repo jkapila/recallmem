@@ -50,23 +50,31 @@ func (c Config) key() string {
 	return c.APIKey
 }
 
-// warnKeyPerms warns when config.toml holds an api_key and other users can read
-// the file. It does not refuse to run. Windows file modes do not carry this
+// keyFileWarning returns a warning when config.toml holds an api_key and other
+// users can read the file, or "" otherwise. Windows file modes do not carry this
 // information, so it is skipped there.
-func warnKeyPerms(cfg Config, stderr io.Writer) {
+func keyFileWarning(cfg Config) string {
 	if cfg.APIKey == "" || runtime.GOOS == "windows" {
-		return
+		return ""
 	}
 	path, err := configPath()
 	if err != nil {
-		return
+		return ""
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
-		return
+		return ""
 	}
 	if fi.Mode().Perm()&0o044 != 0 {
-		fmt.Fprintf(stderr, "recallmem: warning: %s holds api_key and is readable by other users; run: chmod 600 %s\n", path, path)
+		return fmt.Sprintf("%s holds api_key and is readable by other users; run: chmod 600 %s", path, path)
+	}
+	return ""
+}
+
+// warnKeyPerms writes keyFileWarning to stderr. It does not refuse to run.
+func warnKeyPerms(cfg Config, stderr io.Writer) {
+	if msg := keyFileWarning(cfg); msg != "" {
+		fmt.Fprintln(stderr, "recallmem: warning:", msg)
 	}
 }
 
