@@ -11,9 +11,7 @@ import (
 )
 
 const (
-	injectBytes        = 6000 // total cap, about 1.5k tokens
-	sectionBytes       = 1200 // cap for each of the Goal and Next steps texts
-	recentMemoryCount  = 15   // observation titles listed under "Recent memory"
+	sectionBytes       = 1200 // cap for each of the Goal and Next steps texts (not configurable)
 	recentFetchLimit   = 200  // observations read from engram to find the last summary
 	sessionSummaryType = "session_summary"
 	trimmedMark        = "(trimmed)" // shown where a section was cut
@@ -38,7 +36,8 @@ func cmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 		return 0
 	}
-	out, _, err := buildInject(newEngram(3*time.Second), h.CWD)
+	cfg := loadConfigOrDefault(stderr, "recallmem inject")
+	out, _, err := buildInject(newEngram(3*time.Second), h.CWD, cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 	}
@@ -66,7 +65,8 @@ func cmdShow(args []string, stdout, stderr io.Writer) int {
 		}
 		*cwd = wd
 	}
-	out, dropped, err := buildInject(newEngram(3*time.Second), *cwd)
+	cfg := loadConfigOrDefault(stderr, "recallmem show")
+	out, dropped, err := buildInject(newEngram(3*time.Second), *cwd, cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem show:", err)
 		return 1
@@ -86,7 +86,7 @@ func cmdShow(args []string, stdout, stderr io.Writer) int {
 
 // buildInject asks engram for the project of cwd and renders the session-start
 // text. It also returns how many recent titles were cut to fit the budget.
-func buildInject(eng *engram, cwd string) (string, int, error) {
+func buildInject(eng *engram, cwd string, cfg Config) (string, int, error) {
 	project, err := eng.projectFor(cwd)
 	if err != nil {
 		return "", 0, err
@@ -101,18 +101,30 @@ func buildInject(eng *engram, cwd string) (string, int, error) {
 			obs = append([]observation{{Type: briefType, Content: b}}, obs...)
 		}
 	}
-	out, dropped := renderInject(obs)
+	out, dropped := renderInject(obs, cfg)
 	return out, dropped, nil
+}
+
+// loadConfigOrDefault loads the config for a hook or a human command. A broken
+// config is reported to stderr and the defaults are used, so inject still runs.
+func loadConfigOrDefault(stderr io.Writer, who string) Config {
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintln(stderr, who+": config:", err, "(using defaults)")
+		return defaultConfig()
+	}
+	warnConfig(cfg, stderr)
+	return cfg
 }
 
 // renderInject builds "Project brief" first, then "Last session" from the newest
 // session summary, then "Recent memory" from the newest observation titles
 // other than summaries and the brief. Over budget, recent titles are cut first
 // and "(trimmed)" marks the cut. It returns the text and the number of titles cut.
-func renderInject(obs []observation) (string, int) {
+func renderInject(obs []observation, cfg Config) (string, int) {
 	var head []string // each block ends with ""
 	if b := newestBrief(obs); b != "" {
-		head = append(head, "## Project brief", cutText(b, briefBytes), "")
+		head = append(head, "## Project brief", cutText(b, cfg.Inject.BriefBytes), "")
 	}
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
@@ -132,7 +144,7 @@ func renderInject(obs []observation) (string, int) {
 	}
 	var recent []string
 	for _, o := range obs {
-		if len(recent) == recentMemoryCount {
+		if len(recent) == cfg.Inject.RecentTitles {
 			break
 		}
 		// Summary titles are generic ("Session summary: <project>"); the newest one is shown above.
@@ -154,11 +166,11 @@ func renderInject(obs []observation) (string, int) {
 	for _, r := range recent {
 		full += r + "\n"
 	}
-	if len(full) <= injectBytes {
+	if len(full) <= cfg.Inject.MaxBytes {
 		return full, 0
 	}
 	kept, n := text, 0
-	for n < len(recent) && len(kept)+len(recent[n])+1+len(trimmedMark)+1 <= injectBytes {
+	for n < len(recent) && len(kept)+len(recent[n])+1+len(trimmedMark)+1 <= cfg.Inject.MaxBytes {
 		kept += recent[n] + "\n"
 		n++
 	}

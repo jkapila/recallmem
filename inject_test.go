@@ -103,12 +103,12 @@ func TestRenderInjectRecentMemoryCount(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		obs = append(obs, observation{Type: "discovery", Title: fmt.Sprintf("item %02d", i), CreatedAt: "2026-12-04 00:00:00"})
 	}
-	out, _ := renderInject(obs)
+	out, _ := renderInject(obs, defaultConfig())
 	if strings.Contains(out, "## Last session") {
 		t.Fatalf("no summary, so no Last session section: %q", out)
 	}
-	if n := strings.Count(out, "\n- [discovery]"); n != recentMemoryCount {
-		t.Fatalf("listed %d titles, want %d", n, recentMemoryCount)
+	if n := strings.Count(out, "\n- [discovery]"); n != defaultConfig().Inject.RecentTitles {
+		t.Fatalf("listed %d titles, want %d", n, defaultConfig().Inject.RecentTitles)
 	}
 	if !strings.Contains(out, "- [discovery] item 00 (2026-12-04)\n") || strings.Contains(out, "item 15") {
 		t.Fatalf("want the first 15 rows, newest first: %q", out)
@@ -121,7 +121,7 @@ func TestRenderInjectLastSessionIsFirstSummary(t *testing.T) {
 		{Type: "session_summary", Title: "old", CreatedAt: "2026-12-03 08:00:00", Content: "## Goal\nOld goal\n"},
 		{Type: "session_summary", Title: "older", CreatedAt: "2026-12-02 08:00:00", Content: "## Goal\nOlder goal\n"},
 	}
-	out, _ := renderInject(obs)
+	out, _ := renderInject(obs, defaultConfig())
 	if !strings.Contains(out, "### Goal\nOld goal\n") || strings.Contains(out, "Older goal") {
 		t.Fatalf("Last session should use the newest summary only: %q", out)
 	}
@@ -134,12 +134,12 @@ func TestRenderInjectCap(t *testing.T) {
 	long := strings.Repeat("word ", 300) // about 1500 bytes
 	obs := []observation{{Type: "session_summary", Title: "s", CreatedAt: "2026-12-04 00:00:00",
 		Content: "## Goal\n" + long + "\n## Next steps\n" + long}}
-	for i := 0; i < recentMemoryCount; i++ {
+	for i := 0; i < defaultConfig().Inject.RecentTitles; i++ {
 		obs = append(obs, observation{Type: "decision", Title: strings.Repeat("t", 380), CreatedAt: "2026-12-04 00:00:00"})
 	}
-	out, _ := renderInject(obs)
-	if len(out) > injectBytes {
-		t.Fatalf("output is %d bytes, cap is %d", len(out), injectBytes)
+	out, _ := renderInject(obs, defaultConfig())
+	if len(out) > defaultConfig().Inject.MaxBytes {
+		t.Fatalf("output is %d bytes, cap is %d", len(out), defaultConfig().Inject.MaxBytes)
 	}
 	if !strings.HasSuffix(out, "\n") || strings.HasSuffix(out, "\n\n") {
 		t.Fatalf("output must end with one newline: %q", out[len(out)-20:])
@@ -155,14 +155,14 @@ func TestRenderInjectCap(t *testing.T) {
 
 func TestRenderInjectTrimmedMarkerAtCut(t *testing.T) {
 	var obs []observation
-	for i := 0; i < recentMemoryCount; i++ {
+	for i := 0; i < defaultConfig().Inject.RecentTitles; i++ {
 		obs = append(obs, observation{Type: "decision", Title: fmt.Sprintf("title %02d %s", i, strings.Repeat("t", 380)), CreatedAt: "2026-12-04 00:00:00"})
 	}
-	out, dropped := renderInject(obs)
-	if len(out) > injectBytes {
-		t.Fatalf("output is %d bytes, cap is %d", len(out), injectBytes)
+	out, dropped := renderInject(obs, defaultConfig())
+	if len(out) > defaultConfig().Inject.MaxBytes {
+		t.Fatalf("output is %d bytes, cap is %d", len(out), defaultConfig().Inject.MaxBytes)
 	}
-	if dropped == 0 || strings.Count(out, "- [decision]") != recentMemoryCount-dropped {
+	if dropped == 0 || strings.Count(out, "- [decision]") != defaultConfig().Inject.RecentTitles-dropped {
 		t.Fatalf("dropped=%d, kept lines=%d", dropped, strings.Count(out, "- [decision]"))
 	}
 	if !strings.HasSuffix(out, "\n(trimmed)\n") {
@@ -171,7 +171,7 @@ func TestRenderInjectTrimmedMarkerAtCut(t *testing.T) {
 }
 
 func TestRenderInjectNothingCutHasNoMarker(t *testing.T) {
-	out, dropped := renderInject(observationsFor(demoRows()))
+	out, dropped := renderInject(observationsFor(demoRows()), defaultConfig())
 	if dropped != 0 || out != demoInject || strings.Contains(out, "trimmed") {
 		t.Fatalf("out=%q dropped=%d", out, dropped)
 	}

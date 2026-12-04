@@ -8,7 +8,8 @@
 # api_key_env = "OPENROUTER_API_KEY"            # the env var wins; api_key below is the fallback
 # api_key     = ""                              # optional; if set, run: chmod 600 on this file
 # max_input_tokens  = 8000                      # hard cap on input per LLM call, about 4 characters per token
-# max_output_tokens = 600                       # cap on the reply; the brief uses at most 500
+# max_output_tokens = 2000                      # cap on the session summary reply
+# brief_max_output_tokens = 1000                # cap on the project brief reply
 
 # --- Block 2: local llama.cpp server (nothing leaves this machine) ---
 # [llm]
@@ -16,10 +17,27 @@
 # model       = "local"
 # api_key_env = ""
 # max_input_tokens  = 8000                      # same ceiling for a local model; a long transcript is cut to fit
-# max_output_tokens = 600
+# max_output_tokens = 2000
+# brief_max_output_tokens = 1000
 
 # [summarize]
 # max_tokens = 8000                             # transcript budget, about 4 characters per token
+
+# [checkpoint]                                  # rolling summaries during a session (Stop hook)
+# every_tools    = 40                           # tool calls since the last checkpoint that trigger one
+# every_minutes  = 20                           # minutes since the last checkpoint that trigger one
+# min_new_tokens = 1500                         # new conversation text (estimated) needed before one runs
+# enabled        = true                         # false makes `recallmem checkpoint` do nothing
+
+# [inject]
+# max_bytes     = 6000                          # total cap on the session-start text
+# brief_bytes   = 1500                          # cap on the project brief (keep max_bytes >= brief_bytes)
+# recent_titles = 15                            # observation titles under Recent memory
+
+# [fade]
+# recent_max_age_days = 30                      # recent memory older than this (by created_at) is left out
+# brief_fade_days     = 45                      # brief bullets not seen for this long are dropped
+# brief_keep          = ["Overall goal", "Decisions"]  # brief sections whose bullets never fade
 
 # [privacy]
 # remote_projects = ["mltreelib"]               # engram projects allowed to send transcripts to a remote base_url; empty = none

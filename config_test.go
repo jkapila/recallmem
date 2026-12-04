@@ -182,3 +182,97 @@ func TestExampleConfigParses(t *testing.T) {
 		t.Fatalf("config.example.toml: %v", err)
 	}
 }
+
+func writeConfigFile(t *testing.T, body string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RECALLMEM_CONFIG", path)
+}
+
+func TestLimitDefaults(t *testing.T) {
+	cfg := defaultConfig()
+	want := Config{
+		Checkpoint: CheckpointConfig{EveryTools: 40, EveryMinutes: 20, MinNewTokens: 1500, Enabled: true},
+		Inject:     InjectConfig{MaxBytes: 6000, BriefBytes: 1500, RecentTitles: 15},
+		Fade:       FadeConfig{RecentMaxAgeDays: 30, BriefFadeDays: 45, BriefKeep: []string{"Overall goal", "Decisions"}},
+	}
+	if cfg.MaxOutputTokens != 2000 || cfg.BriefMaxOutputTokens != 1000 || cfg.MaxInputTokens != 8000 {
+		t.Fatalf("llm defaults = %d/%d/%d", cfg.MaxInputTokens, cfg.MaxOutputTokens, cfg.BriefMaxOutputTokens)
+	}
+	if !reflect.DeepEqual(cfg.Checkpoint, want.Checkpoint) || !reflect.DeepEqual(cfg.Inject, want.Inject) || !reflect.DeepEqual(cfg.Fade, want.Fade) {
+		t.Fatalf("defaults = %+v", cfg)
+	}
+}
+
+func TestLimitOverrides(t *testing.T) {
+	writeConfigFile(t, `[llm]
+brief_max_output_tokens = 700
+[checkpoint]
+every_tools = 5
+every_minutes = 3
+min_new_tokens = 100
+enabled = false
+[inject]
+max_bytes = 9000
+brief_bytes = 2000
+recent_titles = 4
+[fade]
+recent_max_age_days = 7
+brief_fade_days = 10
+brief_keep = ["Overall goal"]
+`)
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BriefMaxOutputTokens != 700 || cfg.Checkpoint.EveryTools != 5 || cfg.Checkpoint.EveryMinutes != 3 ||
+		cfg.Checkpoint.MinNewTokens != 100 || cfg.Checkpoint.Enabled || cfg.Inject.MaxBytes != 9000 ||
+		cfg.Inject.BriefBytes != 2000 || cfg.Inject.RecentTitles != 4 || cfg.Fade.RecentMaxAgeDays != 7 ||
+		cfg.Fade.BriefFadeDays != 10 || !reflect.DeepEqual(cfg.Fade.BriefKeep, []string{"Overall goal"}) {
+		t.Fatalf("overrides not applied: %+v", cfg)
+	}
+}
+
+func TestLimitValidation(t *testing.T) {
+	for _, key := range []string{
+		"[summarize]\nmax_tokens = 0\n",
+		"[llm]\nbrief_max_output_tokens = -1\n",
+		"[checkpoint]\nevery_tools = 0\n",
+		"[checkpoint]\nevery_minutes = x\n",
+		"[checkpoint]\nmin_new_tokens = 0\n",
+		"[inject]\nmax_bytes = 0\n",
+		"[inject]\nbrief_bytes = 0\n",
+		"[inject]\nrecent_titles = -2\n",
+		"[fade]\nrecent_max_age_days = 0\n",
+		"[fade]\nbrief_fade_days = 0\n",
+		"[checkpoint]\nenabled = yes\n",
+	} {
+		writeConfigFile(t, key)
+		if _, err := loadConfig(); err == nil {
+			t.Errorf("%q should be rejected", key)
+		}
+	}
+}
+
+func TestLimitInjectWarning(t *testing.T) {
+	writeConfigFile(t, "[inject]\nmax_bytes = 1000\nbrief_bytes = 1500\n")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errOut bytes.Buffer
+	warnConfig(cfg, &errOut)
+	if !strings.Contains(errOut.String(), "inject.max_bytes (1000)") {
+		t.Fatalf("no warning on stderr: %q", errOut.String())
+	}
+	writeConfigFile(t, "")
+	cfg, _ = loadConfig()
+	errOut.Reset()
+	warnConfig(cfg, &errOut)
+	if errOut.Len() != 0 {
+		t.Fatalf("defaults must not warn: %q", errOut.String())
+	}
+}

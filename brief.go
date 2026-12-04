@@ -10,19 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
 	briefType      = "project_brief"
-	briefBytes     = 1500 // cap for the brief in the file and in inject
-	briefSeedCount = 10   // session summaries that `brief --seed` reads
-	// briefMaxOutputTokens is the brief reply limit; llm.max_output_tokens lowers it.
-	briefMaxOutputTokens = 500
+	briefSeedCount = 10 // session summaries that `brief --seed` reads
 )
 
-const briefPrompt = `You maintain the PROJECT BRIEF: a short, always-current note for the next coding agent on this project.
+const briefPromptTemplate = `You maintain the PROJECT BRIEF: a short, always-current note for the next coding agent on this project.
 You get the current brief (it may be empty) and input about new work. Merge the new input into the brief.
 Keep what is still true. Drop stale items. Record each decision with the reason for it.
 The input may tag items: [decision] items go under Decisions, [gotcha] items go under Pitfalls,
@@ -44,7 +42,7 @@ Bullet list of ideas not yet decided.
 ## Pitfalls
 Bullet list of gotchas to avoid.
 
-Keep the whole brief under 250 words, and under 1500 bytes. Do not invent facts that are not in the input.`
+Keep the whole brief under 250 words, and under {BRIEF_BYTES} bytes. Do not invent facts that are not in the input.`
 
 // briefSessionID is the engram session that brief observations are written under.
 // The brief belongs to the project, not to one session.
@@ -100,9 +98,15 @@ func readLocalBrief(project string) (string, error) {
 	return strings.TrimSpace(string(data)), err
 }
 
-// cleanBrief checks that the model returned a brief and caps it at briefBytes,
+// briefPrompt is the brief system prompt with the byte limit from the config.
+func briefPrompt(cfg Config) string {
+	return strings.ReplaceAll(briefPromptTemplate, "{BRIEF_BYTES}", strconv.Itoa(cfg.Inject.BriefBytes))
+}
+
+// cleanBrief checks that the model returned a brief and caps it at inject.brief_bytes,
 // cutting at a line boundary.
-func cleanBrief(reply string) (string, error) {
+func cleanBrief(reply string, cfg Config) (string, error) {
+	briefBytes := cfg.Inject.BriefBytes
 	s := strings.TrimSpace(reply)
 	if !strings.Contains(s, "## Overall goal") {
 		return "", errors.New("brief reply lacks the ## Overall goal section")
@@ -168,11 +172,11 @@ func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, inpu
 		return "", err
 	}
 	fmt.Fprintf(logw, "recallmem: project %s brief input redacted: %s\n", project, hitSummary(hits))
-	reply, err := chatComplete(ctx, cfg, briefPrompt, text, min(cfg.MaxOutputTokens, briefMaxOutputTokens), logw)
+	reply, err := chatComplete(ctx, cfg, briefPrompt(cfg), text, cfg.BriefMaxOutputTokens, logw)
 	if err != nil {
 		return "", err
 	}
-	brief, err := cleanBrief(reply)
+	brief, err := cleanBrief(reply, cfg)
 	if err != nil {
 		return "", err
 	}

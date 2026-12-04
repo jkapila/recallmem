@@ -36,9 +36,9 @@ func TestMaxTokensSentPerCall(t *testing.T) {
 		config                 string
 		wantSummary, wantBrief float64
 	}{
-		{name: "defaults", config: "", wantSummary: 600, wantBrief: 500},
-		{name: "config lowers both", config: "[llm]\nmax_output_tokens = 300\n", wantSummary: 300, wantBrief: 300},
-		{name: "config above brief limit", config: "[llm]\nmax_output_tokens = 900\n", wantSummary: 900, wantBrief: 500},
+		{name: "defaults", config: "", wantSummary: 2000, wantBrief: 1000},
+		{name: "config lowers both", config: "[llm]\nmax_output_tokens = 300\nbrief_max_output_tokens = 300\n", wantSummary: 300, wantBrief: 300},
+		{name: "brief limit is its own key", config: "[llm]\nmax_output_tokens = 900\n", wantSummary: 900, wantBrief: 1000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

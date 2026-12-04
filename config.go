@@ -21,11 +21,38 @@ type Config struct {
 	APIKey    string // key written in config.toml; used only when APIKeyEnv is unset
 	MaxTokens int    // transcript budget for the summarizer, in tokens
 	// Hard ceilings per LLM call. Input is cut at the end; output is sent as max_tokens.
-	MaxInputTokens  int
-	MaxOutputTokens int
+	MaxInputTokens       int
+	MaxOutputTokens      int // session summary reply
+	BriefMaxOutputTokens int // project brief reply
 
 	RemoteProjects []string // engram projects allowed to send transcripts to a remote base_url
 	Redact         bool     // mask secrets and PII; always on for a remote base_url
+
+	Checkpoint CheckpointConfig
+	Inject     InjectConfig
+	Fade       FadeConfig
+}
+
+// CheckpointConfig controls the rolling per-turn checkpoints ([checkpoint]).
+type CheckpointConfig struct {
+	EveryTools   int  // tool calls since the last checkpoint that trigger one
+	EveryMinutes int  // minutes since the last checkpoint that trigger one
+	MinNewTokens int  // new conversation text (estimated) needed before a checkpoint runs
+	Enabled      bool // false turns the checkpoint hook into a no-op
+}
+
+// InjectConfig sets the size of the session-start text ([inject]).
+type InjectConfig struct {
+	MaxBytes     int // total cap for inject
+	BriefBytes   int // cap for the project brief
+	RecentTitles int // observation titles under Recent memory
+}
+
+// FadeConfig sets how old memory stops being injected ([fade]).
+type FadeConfig struct {
+	RecentMaxAgeDays int      // recent memory older than this (by created_at) is left out
+	BriefFadeDays    int      // brief bullets not seen for this long are dropped
+	BriefKeep        []string // brief sections whose bullets never fade
 }
 
 // isLocal reports whether base_url points at this machine. A URL that does not
@@ -83,12 +110,51 @@ func warnKeyPerms(cfg Config, stderr io.Writer) {
 
 func defaultConfig() Config {
 	return Config{
-		BaseURL:         "http://localhost:8080/v1",
-		Model:           "local",
-		MaxTokens:       8000,
-		MaxInputTokens:  8000,
-		MaxOutputTokens: 600,
-		Redact:          true,
+		BaseURL:              "http://localhost:8080/v1",
+		Model:                "local",
+		MaxTokens:            8000,
+		MaxInputTokens:       8000,
+		MaxOutputTokens:      2000,
+		BriefMaxOutputTokens: 1000,
+		Redact:               true,
+		Checkpoint:           CheckpointConfig{EveryTools: 40, EveryMinutes: 20, MinNewTokens: 1500, Enabled: true},
+		Inject:               InjectConfig{MaxBytes: 6000, BriefBytes: 1500, RecentTitles: 15},
+		Fade:                 FadeConfig{RecentMaxAgeDays: 30, BriefFadeDays: 45, BriefKeep: []string{"Overall goal", "Decisions"}},
+	}
+}
+
+// positiveInts maps each positive-integer config key to the field it sets. The
+// key is "section.name".
+func positiveInts(cfg *Config) map[string]*int {
+	return map[string]*int{
+		"summarize.max_tokens":        &cfg.MaxTokens,
+		"llm.max_input_tokens":        &cfg.MaxInputTokens,
+		"llm.max_output_tokens":       &cfg.MaxOutputTokens,
+		"llm.brief_max_output_tokens": &cfg.BriefMaxOutputTokens,
+		"checkpoint.every_tools":      &cfg.Checkpoint.EveryTools,
+		"checkpoint.every_minutes":    &cfg.Checkpoint.EveryMinutes,
+		"checkpoint.min_new_tokens":   &cfg.Checkpoint.MinNewTokens,
+		"inject.max_bytes":            &cfg.Inject.MaxBytes,
+		"inject.brief_bytes":          &cfg.Inject.BriefBytes,
+		"inject.recent_titles":        &cfg.Inject.RecentTitles,
+		"fade.recent_max_age_days":    &cfg.Fade.RecentMaxAgeDays,
+		"fade.brief_fade_days":        &cfg.Fade.BriefFadeDays,
+	}
+}
+
+// configWarnings returns the warnings about a valid config that do not stop a run.
+func configWarnings(cfg Config) []string {
+	var w []string
+	if cfg.Inject.MaxBytes < cfg.Inject.BriefBytes {
+		w = append(w, fmt.Sprintf("inject.max_bytes (%d) is smaller than inject.brief_bytes (%d), so the brief alone fills the inject budget", cfg.Inject.MaxBytes, cfg.Inject.BriefBytes))
+	}
+	return w
+}
+
+// warnConfig writes configWarnings to stderr. It does not stop the run.
+func warnConfig(cfg Config, stderr io.Writer) {
+	for _, msg := range configWarnings(cfg) {
+		fmt.Fprintln(stderr, "recallmem: warning:", msg)
 	}
 }
 
@@ -141,23 +207,31 @@ func loadConfig() (Config, error) {
 		cfg.APIKeyEnv = "OPENROUTER_API_KEY"
 	}
 	cfg.APIKey = tbl["llm"]["api_key"]
-	if v, ok := tbl["summarize"]["max_tokens"]; ok {
-		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 {
-			return cfg, fmt.Errorf("%s: summarize.max_tokens must be a positive integer", path)
-		}
-		cfg.MaxTokens = n
-	}
-	for key, dst := range map[string]*int{"max_input_tokens": &cfg.MaxInputTokens, "max_output_tokens": &cfg.MaxOutputTokens} {
-		v, ok := tbl["llm"][key]
+	for key, dst := range positiveInts(&cfg) {
+		section, name, _ := strings.Cut(key, ".")
+		v, ok := tbl[section][name]
 		if !ok {
 			continue
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
-			return cfg, fmt.Errorf("%s: llm.%s must be a positive integer", path, key)
+			return cfg, fmt.Errorf("%s: %s must be a positive integer", path, key)
 		}
 		*dst = n
+	}
+	if v, ok := tbl["checkpoint"]["enabled"]; ok {
+		b, err := parseBool(v)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: checkpoint.enabled must be true or false", path)
+		}
+		cfg.Checkpoint.Enabled = b
+	}
+	if v, ok := tbl["fade"]["brief_keep"]; ok {
+		list, err := parseList(v)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: fade.brief_keep: %w", path, err)
+		}
+		cfg.Fade.BriefKeep = list
 	}
 	if v, ok := tbl["privacy"]["remote_projects"]; ok {
 		list, err := parseList(v)
@@ -177,6 +251,16 @@ func loadConfig() (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func parseBool(s string) (bool, error) {
+	switch s {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, errors.New("not a boolean")
 }
 
 // parseList reads a TOML array of strings such as ["a", "b"]. Commas inside

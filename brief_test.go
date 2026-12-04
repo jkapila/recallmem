@@ -229,17 +229,17 @@ func TestBriefSeedUsesTenNewestSummaries(t *testing.T) {
 
 func TestCleanBriefCapsAtLimit(t *testing.T) {
 	long := "## Overall goal\n" + strings.Repeat("line of text that is about forty bytes\n", 60)
-	got, err := cleanBrief(long)
+	got, err := cleanBrief(long, defaultConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) > briefBytes || !strings.HasPrefix(got, "## Overall goal\n") {
-		t.Fatalf("len = %d, want <= %d with the heading kept", len(got), briefBytes)
+	if len(got) > defaultConfig().Inject.BriefBytes || !strings.HasPrefix(got, "## Overall goal\n") {
+		t.Fatalf("len = %d, want <= %d with the heading kept", len(got), defaultConfig().Inject.BriefBytes)
 	}
 	if strings.HasSuffix(got, " ") || !strings.HasSuffix(got, "bytes") {
 		t.Fatalf("cut in the middle of a line: %q", got[len(got)-20:])
 	}
-	if _, err := cleanBrief("no headings here"); err == nil {
+	if _, err := cleanBrief("no headings here", defaultConfig()); err == nil {
 		t.Fatal("a reply without the sections must be rejected")
 	}
 }
@@ -251,7 +251,7 @@ func TestInjectOrderWithBrief(t *testing.T) {
 		{Type: "decision", Title: "Use httptest fakes", CreatedAt: "2026-12-03 10:00:00"},
 	}
 	want := "## Project brief\n## Overall goal\nShip retry.\n\n" + demoInject
-	if got, _ := renderInject(obs); got != want {
+	if got, _ := renderInject(obs, defaultConfig()); got != want {
 		t.Fatalf("inject =\n%q\nwant\n%q", got, want)
 	}
 }
@@ -265,9 +265,9 @@ func TestInjectBudgetDropsRecentFirst(t *testing.T) {
 	for i := 0; i < 15; i++ {
 		obs = append(obs, observation{Type: "note", Title: fmt.Sprintf("note %02d %s", i, strings.Repeat("x", 300)), CreatedAt: "2026-12-03 10:00:00"})
 	}
-	out, _ := renderInject(obs)
-	if len(out) > injectBytes {
-		t.Fatalf("inject is %d bytes, cap %d", len(out), injectBytes)
+	out, _ := renderInject(obs, defaultConfig())
+	if len(out) > defaultConfig().Inject.MaxBytes {
+		t.Fatalf("inject is %d bytes, cap %d", len(out), defaultConfig().Inject.MaxBytes)
 	}
 	for _, must := range []string{"## Project brief\n", "## Last session\n", "### Next steps\n", "## Recent memory\n"} {
 		if !strings.Contains(out, must) {
@@ -288,7 +288,7 @@ func TestBriefTitlesStayOutOfRecentMemory(t *testing.T) {
 		{Type: briefType, Title: "Project brief: demo", Content: "## Overall goal\nx", CreatedAt: "2026-12-04 08:00:00"},
 		{Type: "decision", Title: "Use httptest fakes", CreatedAt: "2026-12-03 10:00:00"},
 	}
-	out, _ := renderInject(obs)
+	out, _ := renderInject(obs, defaultConfig())
 	if strings.Contains(out, "[project_brief]") || strings.Contains(out, "Project brief: demo") {
 		t.Fatalf("brief title leaked into the output: %q", out)
 	}
