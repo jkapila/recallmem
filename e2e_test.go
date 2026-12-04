@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -249,6 +250,9 @@ func TestInjectEndToEnd(t *testing.T) {
 	if string(saved) != demoInject {
 		t.Fatalf("last-inject file = %q, want exactly the printed text", saved)
 	}
+	if strings.Contains(errOut.String(), "tokens (") {
+		t.Fatalf("inject must print only the context, stderr = %q", errOut.String())
+	}
 }
 
 func TestShowPrintsWithoutWritingLastInject(t *testing.T) {
@@ -268,6 +272,10 @@ func TestShowPrintsWithoutWritingLastInject(t *testing.T) {
 	out.Reset()
 	if code := run([]string{"show", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("show = %d, stderr=%s", code, errOut.String())
+	}
+	wantBudget := fmt.Sprintf("~%d tokens (%d bytes) injected; dropped: none\n", len(out.String())/4, len(out.String()))
+	if errOut.String() != wantBudget {
+		t.Fatalf("show stderr = %q, want the budget line %q", errOut.String(), wantBudget)
 	}
 	if !strings.Contains(out.String(), "- [bugfix] other (2026-12-04)") {
 		t.Fatalf("show did not print the current engram state: %q", out.String())

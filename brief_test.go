@@ -222,7 +222,7 @@ func TestInjectOrderWithBrief(t *testing.T) {
 		{Type: "decision", Title: "Use httptest fakes", CreatedAt: "2026-12-03 10:00:00"},
 	}
 	want := "## Project brief\n## Overall goal\nShip retry.\n\n" + demoInject
-	if got := renderInject(obs); got != want {
+	if got, _ := renderInject(obs); got != want {
 		t.Fatalf("inject =\n%q\nwant\n%q", got, want)
 	}
 }
@@ -236,7 +236,7 @@ func TestInjectBudgetDropsRecentFirst(t *testing.T) {
 	for i := 0; i < 15; i++ {
 		obs = append(obs, observation{Type: "note", Title: fmt.Sprintf("note %02d %s", i, strings.Repeat("x", 300)), CreatedAt: "2026-12-03 10:00:00"})
 	}
-	out := renderInject(obs)
+	out, _ := renderInject(obs)
 	if len(out) > injectBytes {
 		t.Fatalf("inject is %d bytes, cap %d", len(out), injectBytes)
 	}
@@ -259,7 +259,7 @@ func TestBriefTitlesStayOutOfRecentMemory(t *testing.T) {
 		{Type: briefType, Title: "Project brief: demo", Content: "## Overall goal\nx", CreatedAt: "2026-12-04 08:00:00"},
 		{Type: "decision", Title: "Use httptest fakes", CreatedAt: "2026-12-03 10:00:00"},
 	}
-	out := renderInject(obs)
+	out, _ := renderInject(obs)
 	if strings.Contains(out, "[project_brief]") || strings.Contains(out, "Project brief: demo") {
 		t.Fatalf("brief title leaked into the output: %q", out)
 	}

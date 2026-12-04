@@ -16,6 +16,7 @@ const (
 	recentMemoryCount  = 15   // observation titles listed under "Recent memory"
 	recentFetchLimit   = 200  // observations read from engram to find the last summary
 	sessionSummaryType = "session_summary"
+	trimmedMark        = "(trimmed)" // shown where a section was cut
 )
 
 // cmdInject prints the session-start context for the hook's project to stdout.
@@ -37,7 +38,7 @@ func cmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 		return 0
 	}
-	out, err := buildInject(newEngram(3*time.Second), h.CWD)
+	out, _, err := buildInject(newEngram(3*time.Second), h.CWD)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 	}
@@ -65,39 +66,47 @@ func cmdShow(args []string, stdout, stderr io.Writer) int {
 		}
 		*cwd = wd
 	}
-	out, err := buildInject(newEngram(3*time.Second), *cwd)
+	out, dropped, err := buildInject(newEngram(3*time.Second), *cwd)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem show:", err)
 		return 1
 	}
 	if out == "" {
 		fmt.Fprintln(stderr, "recallmem show: nothing to inject for", *cwd)
-		return 0
 	}
 	fmt.Fprint(stdout, out)
+	// Budget line last, so a person can see what was cut. Tokens are estimated at 4 bytes each.
+	drop := "none"
+	if dropped > 0 {
+		drop = fmt.Sprintf("%d recent titles", dropped)
+	}
+	fmt.Fprintf(stderr, "~%d tokens (%d bytes) injected; dropped: %s\n", len(out)/4, len(out), drop)
 	return 0
 }
 
-// buildInject asks engram for the project of cwd and renders the session-start text.
-func buildInject(eng *engram, cwd string) (string, error) {
+// buildInject asks engram for the project of cwd and renders the session-start
+// text. It also returns how many recent titles were cut to fit the budget.
+func buildInject(eng *engram, cwd string) (string, int, error) {
 	project, err := eng.projectFor(cwd)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	obs, err := eng.recentObservations(project, recentFetchLimit)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return renderInject(obs), nil
+	out, dropped := renderInject(obs)
+	return out, dropped, nil
 }
 
 // renderInject builds "Project brief" first, then "Last session" from the newest
 // session summary, then "Recent memory" from the newest observation titles
-// other than summaries and the brief. Over budget, recent titles go first.
-func renderInject(obs []observation) string {
-	var lines []string
+// other than summaries and the brief. Over budget, recent titles are cut first
+// and "(trimmed)" marks the cut. It returns the text and the number of titles cut.
+func renderInject(obs []observation) (string, int) {
+	var head []string // each block ends with ""
 	if b := newestBrief(obs); b != "" {
-		lines = append(lines, "## Project brief", truncateBytes(b, briefBytes), "")
+		head = append(head, "## Project brief", cutText(b, briefBytes), "")
 	}
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
@@ -105,12 +114,12 @@ func renderInject(obs []observation) string {
 		}
 		goal, next := summarySections(o.Content)
 		if goal != "" || next != "" {
-			lines = append(lines, "## Last session")
+			head = append(head, "## Last session")
 			if goal != "" {
-				lines = append(lines, "### Goal", goal, "")
+				head = append(head, "### Goal", goal, "")
 			}
 			if next != "" {
-				lines = append(lines, "### Next steps", next, "")
+				head = append(head, "### Next steps", next, "")
 			}
 		}
 		break
@@ -127,11 +136,44 @@ func renderInject(obs []observation) string {
 		}
 		recent = append(recent, memoryLine(o))
 	}
-	if len(recent) > 0 {
-		lines = append(lines, "## Recent memory")
-		lines = append(lines, recent...)
+	if len(recent) == 0 {
+		for len(head) > 0 && head[len(head)-1] == "" {
+			head = head[:len(head)-1]
+		}
+		return joinBlocks(head), 0
 	}
-	return capLines(lines, injectBytes)
+	// The head is capped on its own (under 4 KB), so only Recent memory is cut.
+	text := joinBlocks(head) + "## Recent memory\n"
+	full := text
+	for _, r := range recent {
+		full += r + "\n"
+	}
+	if len(full) <= injectBytes {
+		return full, 0
+	}
+	kept, n := text, 0
+	for n < len(recent) && len(kept)+len(recent[n])+1+len(trimmedMark)+1 <= injectBytes {
+		kept += recent[n] + "\n"
+		n++
+	}
+	return kept + trimmedMark + "\n", len(recent) - n
+}
+
+// joinBlocks joins lines with newlines and ends with one newline. A "" line
+// makes a blank line between blocks.
+func joinBlocks(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// cutText cuts s to n bytes and adds " (trimmed)" at the cut. It never splits a character.
+func cutText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return truncateBytes(s, n-len(" "+trimmedMark)) + " " + trimmedMark
 }
 
 // summarySections returns the text of the "Goal" and "Next steps" headings
@@ -140,7 +182,7 @@ func summarySections(content string) (goal, next string) {
 	var name string
 	var body []string
 	flush := func() {
-		text := truncateBytes(strings.TrimSpace(strings.Join(body, "\n")), sectionBytes)
+		text := cutText(strings.TrimSpace(strings.Join(body, "\n")), sectionBytes)
 		switch name {
 		case "goal":
 			goal = text
@@ -169,29 +211,6 @@ func memoryLine(o observation) string {
 		line += " (" + o.CreatedAt[:10] + ")"
 	}
 	return line
-}
-
-// capLines drops whole trailing lines until the text fits in limit bytes, then
-// returns it with a final newline. It returns "" when there are no lines left.
-func capLines(lines []string, limit int) string {
-	size := func(ls []string) int {
-		n := 0
-		for _, l := range ls {
-			n += len(l) + 1
-		}
-		return n
-	}
-	for len(lines) > 0 && size(lines) > limit {
-		lines = lines[:len(lines)-1]
-	}
-	// A heading whose body was cut is dropped with it.
-	for len(lines) > 0 && (lines[len(lines)-1] == "" || strings.HasPrefix(lines[len(lines)-1], "#")) {
-		lines = lines[:len(lines)-1]
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	return strings.Join(lines, "\n") + "\n"
 }
 
 // writeLastInject records exactly what inject printed, so a human can check it.

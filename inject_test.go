@@ -66,7 +66,7 @@ func TestSummarySectionsTrimmedToBudget(t *testing.T) {
 		if len(text) > sectionBytes {
 			t.Errorf("%s section is %d bytes, want at most %d", name, len(text), sectionBytes)
 		}
-		if strings.ContainsRune(text, '�') || !strings.HasPrefix(long, text) {
+		if strings.ContainsRune(text, '�') || !strings.HasPrefix(long, strings.TrimSuffix(text, " (trimmed)")) {
 			t.Errorf("%s section was cut inside a character", name)
 		}
 	}
@@ -97,7 +97,7 @@ func TestRenderInjectRecentMemoryCount(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		obs = append(obs, observation{Type: "discovery", Title: fmt.Sprintf("item %02d", i), CreatedAt: "2026-12-04 00:00:00"})
 	}
-	out := renderInject(obs)
+	out, _ := renderInject(obs)
 	if strings.Contains(out, "## Last session") {
 		t.Fatalf("no summary, so no Last session section: %q", out)
 	}
@@ -115,7 +115,7 @@ func TestRenderInjectLastSessionIsFirstSummary(t *testing.T) {
 		{Type: "session_summary", Title: "old", CreatedAt: "2026-12-03 08:00:00", Content: "## Goal\nOld goal\n"},
 		{Type: "session_summary", Title: "older", CreatedAt: "2026-12-02 08:00:00", Content: "## Goal\nOlder goal\n"},
 	}
-	out := renderInject(obs)
+	out, _ := renderInject(obs)
 	if !strings.Contains(out, "### Goal\nOld goal\n") || strings.Contains(out, "Older goal") {
 		t.Fatalf("Last session should use the newest summary only: %q", out)
 	}
@@ -131,7 +131,7 @@ func TestRenderInjectCap(t *testing.T) {
 	for i := 0; i < recentMemoryCount; i++ {
 		obs = append(obs, observation{Type: "decision", Title: strings.Repeat("t", 380), CreatedAt: "2026-12-04 00:00:00"})
 	}
-	out := renderInject(obs)
+	out, _ := renderInject(obs)
 	if len(out) > injectBytes {
 		t.Fatalf("output is %d bytes, cap is %d", len(out), injectBytes)
 	}
@@ -147,15 +147,38 @@ func TestRenderInjectCap(t *testing.T) {
 	}
 }
 
-func TestCapLinesDropsWholeLines(t *testing.T) {
-	lines := []string{"aaaa", "bbbb", "", "cccc"}
-	if got := capLines(lines, 100); got != "aaaa\nbbbb\n\ncccc\n" {
-		t.Fatalf("under the cap: %q", got)
+func TestRenderInjectTrimmedMarkerAtCut(t *testing.T) {
+	var obs []observation
+	for i := 0; i < recentMemoryCount; i++ {
+		obs = append(obs, observation{Type: "decision", Title: fmt.Sprintf("title %02d %s", i, strings.Repeat("t", 380)), CreatedAt: "2026-12-04 00:00:00"})
 	}
-	if got := capLines(lines, 12); got != "aaaa\nbbbb\n" {
-		t.Fatalf("over the cap: %q", got)
+	out, dropped := renderInject(obs)
+	if len(out) > injectBytes {
+		t.Fatalf("output is %d bytes, cap is %d", len(out), injectBytes)
 	}
-	if got := capLines(lines, 3); got != "" {
-		t.Fatalf("nothing fits: %q", got)
+	if dropped == 0 || strings.Count(out, "- [decision]") != recentMemoryCount-dropped {
+		t.Fatalf("dropped=%d, kept lines=%d", dropped, strings.Count(out, "- [decision]"))
 	}
+	if !strings.HasSuffix(out, "\n(trimmed)\n") {
+		t.Fatalf("cut has no marker at the end: %q", out[len(out)-40:])
+	}
+}
+
+func TestRenderInjectNothingCutHasNoMarker(t *testing.T) {
+	out, dropped := renderInject(observationsFor(demoRows()))
+	if dropped != 0 || out != demoInject || strings.Contains(out, "trimmed") {
+		t.Fatalf("out=%q dropped=%d", out, dropped)
+	}
+}
+
+// observationsFor converts engram rows (as the fake serves them) to observations.
+func observationsFor(rows []map[string]any) []observation {
+	var out []observation
+	for _, r := range rows {
+		o := observation{Type: r["type"].(string), Title: r["title"].(string)}
+		o.Content, _ = r["content"].(string)
+		o.CreatedAt, _ = r["created_at"].(string)
+		out = append(out, o)
+	}
+	return out
 }
