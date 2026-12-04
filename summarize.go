@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -34,9 +36,16 @@ Bullet list of file paths mentioned in the session.
 
 Keep the whole note under 300 words. Do not invent facts that are not in the transcript.`
 
+// errSkip means the session is left unsummarized on purpose. It is not marked
+// done, so it can be summarized later.
+type errSkip struct{ reason string }
+
+func (e errSkip) Error() string { return e.reason }
+
 // runSummary summarizes one session and saves it to engram. Any failure leaves
-// the session unmarked, so a later run can try again.
-func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, agent string, h hookInput, transcript string) error {
+// the session unmarked, so a later run can try again. logw gets one line per
+// session: the redaction counts, and the reason for a skip.
+func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, agent string, h hookInput, transcript string, logw io.Writer) error {
 	done, err := loadState(statePath)
 	if err != nil {
 		return err
@@ -58,7 +67,6 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	if err != nil {
 		return err
 	}
-	turns = trimTail(turns, cfg.MaxTokens)
 	if len(turns) == 0 {
 		return markDone(statePath, h.SessionID) // nothing to say; do not retry
 	}
@@ -66,6 +74,28 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	if err != nil {
 		return err
 	}
+	remote := !cfg.isLocal()
+	if remote && !slices.Contains(cfg.RemoteProjects, project) {
+		return skip(logw, h.SessionID, "remote base_url and project "+project+" is not in privacy.remote_projects")
+	}
+	if cfg.Redact || remote {
+		var hits []string
+		for i := range turns {
+			var found []string
+			turns[i].Text, found = redact(turns[i].Text)
+			hits = append(hits, found...)
+		}
+		fmt.Fprintf(logw, "recallmem: session %s redacted: %s\n", h.SessionID, hitSummary(hits))
+		// Fail closed: a remote endpoint gets nothing when redaction may have missed a secret.
+		for _, rule := range hits {
+			if remote && (rule == "entropy" || rule == "pem-private-key") {
+				return skip(logw, h.SessionID, "remote base_url and redaction unsure ("+rule+" found)")
+			}
+		}
+	} else {
+		fmt.Fprintf(logw, "recallmem: session %s redaction off (local base_url)\n", h.SessionID)
+	}
+	turns = trimTail(turns, cfg.MaxTokens)
 	summary, err := chatComplete(ctx, cfg, summaryPrompt, renderTurns(turns))
 	if err != nil {
 		return err
@@ -74,6 +104,11 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 		return err
 	}
 	return markDone(statePath, h.SessionID)
+}
+
+func skip(logw io.Writer, session, reason string) error {
+	fmt.Fprintf(logw, "recallmem: session %s skipped: %s\n", session, reason)
+	return errSkip{reason}
 }
 
 // startDetached re-runs this binary in a new session and returns without waiting.
@@ -158,7 +193,11 @@ func cmdSummarizeRun(args []string, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	h := hookInput{SessionID: *session, CWD: *cwd, TranscriptPath: *transcript}
-	err = runSummary(ctx, cfg, newEngram(10*time.Second), statePath, *agent, h, *transcript)
+	err = runSummary(ctx, cfg, newEngram(10*time.Second), statePath, *agent, h, *transcript, stderr)
+	var skipped errSkip
+	if errors.As(err, &skipped) {
+		return 0 // not a failure; the session stays unmarked
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem summarize-run:", err)
 		return 1

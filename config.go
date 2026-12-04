@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +20,23 @@ type Config struct {
 	APIKeyEnv string // name of the env var holding the key; empty for no key
 	APIKey    string // key written in config.toml; used only when APIKeyEnv is unset
 	MaxTokens int    // transcript budget for the summarizer
+
+	RemoteProjects []string // engram projects allowed to send transcripts to a remote base_url
+	Redact         bool     // mask secrets and PII; always on for a remote base_url
+}
+
+// isLocal reports whether base_url points at this machine. A URL that does not
+// parse counts as remote, so the fail-closed rules apply.
+func (c Config) isLocal() bool {
+	u, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // key returns the API key to send: the env var named by APIKeyEnv when it is
@@ -57,6 +75,7 @@ func defaultConfig() Config {
 		BaseURL:   "http://localhost:8080/v1",
 		Model:     "local",
 		MaxTokens: 8000,
+		Redact:    true,
 	}
 }
 
@@ -116,7 +135,39 @@ func loadConfig() (Config, error) {
 		}
 		cfg.MaxTokens = n
 	}
+	if v, ok := tbl["privacy"]["remote_projects"]; ok {
+		list, err := parseList(v)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: privacy.remote_projects: %w", path, err)
+		}
+		cfg.RemoteProjects = list
+	}
+	if v, ok := tbl["privacy"]["redact"]; ok {
+		switch v {
+		case "true":
+			cfg.Redact = true
+		case "false":
+			cfg.Redact = false
+		default:
+			return cfg, fmt.Errorf("%s: privacy.redact must be true or false", path)
+		}
+	}
 	return cfg, nil
+}
+
+// parseList reads a TOML array of strings such as ["a", "b"]. Commas inside
+// quoted names are not supported.
+func parseList(s string) ([]string, error) {
+	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {
+		return nil, errors.New("expected a list like [\"name\"]")
+	}
+	var out []string
+	for _, item := range strings.Split(s[1:len(s)-1], ",") {
+		if item = strings.Trim(strings.TrimSpace(item), `"'`); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out, nil
 }
 
 // parseTOML reads the small subset the config uses: [table] headers and
