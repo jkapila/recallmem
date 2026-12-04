@@ -1,0 +1,372 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// A checkpoint is a rolling summary written during a session, from the Stop hook.
+// The fast path below runs on every turn: it reads only the transcript lines added
+// since the last checkpoint and starts summarize-run detached when a threshold is
+// reached. It never calls the LLM itself.
+
+// sessionState is kept per session in <state>/recallmem/sessions/<id>.json.
+type sessionState struct {
+	Offset       int64  `json:"offset"`                 // transcript bytes already summarized (whole lines only)
+	Checkpointed string `json:"checkpointed,omitempty"` // RFC 3339 time of the last checkpoint, or of the first sighting
+	Summary      string `json:"summary,omitempty"`      // the session summary as last saved; the next one merges into it
+}
+
+// lockStale is how old a lock file may be before it is ignored (a crashed run).
+const lockStale = 10 * time.Minute
+
+// startCheckpoint starts summarize-run for a checkpoint. A variable so tests can see the call.
+var startCheckpoint = startDetached
+
+// sessionsDirFrom returns the sessions folder that sits beside the done state file.
+func sessionsDirFrom(statePath string) string {
+	return filepath.Join(filepath.Dir(statePath), "sessions")
+}
+
+func sessionsDir() (string, error) {
+	sp, err := statePath()
+	if err != nil {
+		return "", err
+	}
+	return sessionsDirFrom(sp), nil
+}
+
+// sessionFileName keeps a session id to one file name.
+func sessionFileName(id string) string {
+	return strings.NewReplacer("/", "_", `\`, "_", ":", "_", "..", "_").Replace(id)
+}
+
+func loadSession(dir, id string) (sessionState, error) {
+	var st sessionState
+	data, err := os.ReadFile(filepath.Join(dir, sessionFileName(id)+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	return st, json.Unmarshal(data, &st)
+}
+
+// saveSession writes the state through a temp file, so a crash never leaves half a file.
+func saveSession(dir, id string, st sessionState) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, sessionFileName(id)+".json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func lockPath(dir, id string) string {
+	return filepath.Join(dir, sessionFileName(id)+".lock")
+}
+
+// lockFresh reports whether a lock file exists and is not stale.
+func lockFresh(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && now().Sub(fi.ModTime()) < lockStale
+}
+
+// acquireLock creates the lock file exclusively. A stale lock is taken over. If the
+// lock is held, it polls for up to wait, then returns ok=false.
+func acquireLock(path string, wait time.Duration) (release func(), ok bool, err error) {
+	deadline := time.Now().Add(wait)
+	for {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, false, err
+		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			fmt.Fprintf(f, "%d\n", os.Getpid())
+			f.Close()
+			return func() { os.Remove(path) }, true, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, false, err
+		}
+		if fi, serr := os.Stat(path); serr == nil && now().Sub(fi.ModTime()) >= lockStale {
+			if rerr := os.Remove(path); rerr != nil {
+				return nil, false, rerr
+			}
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, false, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// readSince returns the transcript bytes from offset. Unless final is set, only
+// complete lines are returned, so a line still being written is left for next time.
+// consumed is how many bytes the returned data covers.
+func readSince(path string, offset int64, final bool) ([]byte, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, fmt.Errorf("transcript: %w", err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if offset > fi.Size() {
+		return nil, 0, fmt.Errorf("transcript is %d bytes, shorter than the checkpoint offset %d", fi.Size(), offset)
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, 0, err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	if final {
+		return data, int64(len(data)), nil
+	}
+	i := bytes.LastIndexByte(data, '\n')
+	if i < 0 {
+		return nil, 0, nil
+	}
+	data = data[:i+1]
+	return data, int64(len(data)), nil
+}
+
+// countTools counts the tool calls in transcript lines: Claude's tool_use blocks in
+// assistant messages, and Codex's function_call and custom_tool_call items.
+func countTools(agent string, data []byte) int {
+	n := 0
+	_ = eachLine(bytes.NewReader(data), func(line []byte) {
+		switch agent {
+		case agentClaude:
+			var m struct {
+				Type    string `json:"type"`
+				Message struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(line, &m) != nil || m.Type != "assistant" {
+				return
+			}
+			var blocks []struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(m.Message.Content, &blocks) != nil {
+				return
+			}
+			for _, b := range blocks {
+				if b.Type == "tool_use" {
+					n++
+				}
+			}
+		case agentCodex:
+			var m codexLine
+			if json.Unmarshal(line, &m) == nil && m.Type == "response_item" &&
+				(m.Payload.Type == "function_call" || m.Payload.Type == "custom_tool_call") {
+				n++
+			}
+		}
+	})
+	return n
+}
+
+// estimateTokens is the size of the turns' text at 4 characters per token.
+func estimateTokens(turns []Turn) int {
+	n := 0
+	for _, t := range turns {
+		n += utf8.RuneCountInString(t.Text)
+	}
+	return n / 4
+}
+
+// checkpointDue reports whether a threshold is reached. The time is compared
+// with the last checkpoint, so a state with no time must be given one first.
+func checkpointDue(st sessionState, tools int, cfg CheckpointConfig, at time.Time) bool {
+	if tools >= cfg.EveryTools {
+		return true
+	}
+	last, err := time.Parse(time.RFC3339, st.Checkpointed)
+	return err == nil && at.Sub(last) >= time.Duration(cfg.EveryMinutes)*time.Minute
+}
+
+func summarizeLogPath() (string, error) {
+	return userDir("XDG_STATE_HOME", filepath.Join(".local", "state"), "recallmem", "summarize.log")
+}
+
+// cmdCheckpoint is the Stop hook. It returns at once: it either does nothing or
+// starts summarize-run --mode checkpoint detached.
+func cmdCheckpoint(args []string, stdin io.Reader, stderr io.Writer) int {
+	fs := flag.NewFlagSet("checkpoint", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	agent := fs.String("agent", "", "claude or codex")
+	if fs.Parse(args) != nil {
+		return 0
+	}
+	if err := validAgent(*agent); err != nil {
+		fmt.Fprintln(stderr, "recallmem checkpoint:", err)
+		return 0 // hooks must never fail the session
+	}
+	h, err := readHook(stdin)
+	if err != nil {
+		fmt.Fprintln(stderr, "recallmem checkpoint:", err)
+		return 0
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintln(stderr, "recallmem checkpoint:", err)
+		return 0
+	}
+	if !cfg.Checkpoint.Enabled {
+		return 0
+	}
+	if err := checkpointIfDue(cfg, *agent, h); err != nil {
+		fmt.Fprintln(stderr, "recallmem checkpoint:", err)
+	}
+	return 0
+}
+
+// checkpointIfDue is the fast path. No LLM call, no engram call.
+func checkpointIfDue(cfg Config, agent string, h hookInput) error {
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	if lockFresh(lockPath(dir, h.SessionID)) {
+		return nil // a checkpoint is already running for this session
+	}
+	transcript, err := transcriptPath(agent, h)
+	if err != nil {
+		return err
+	}
+	st, err := loadSession(dir, h.SessionID)
+	if err != nil {
+		return err
+	}
+	at := now()
+	if st.Checkpointed == "" {
+		// First sighting: the minutes clock starts here. Saved so it survives the process.
+		st.Checkpointed = at.UTC().Format(time.RFC3339)
+		if err := saveSession(dir, h.SessionID, st); err != nil {
+			return err
+		}
+	}
+	data, _, err := readSince(transcript, st.Offset, false)
+	if err != nil {
+		return err
+	}
+	if !checkpointDue(st, countTools(agent, data), cfg.Checkpoint, at) {
+		return nil
+	}
+	turns, err := parseTranscript(agent, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	turns, _ = hidePrivate(turns)
+	if estimateTokens(turns) < cfg.Checkpoint.MinNewTokens {
+		return nil // keep counting; the next turn checks again
+	}
+	logPath, err := summarizeLogPath()
+	if err != nil {
+		return err
+	}
+	run := []string{"summarize-run", "--mode", "checkpoint", "--agent", agent,
+		"--session", h.SessionID, "--cwd", h.CWD, "--transcript", transcript}
+	return startCheckpoint(run, logPath)
+}
+
+// runCheckpointSummary is summarize-run --mode checkpoint. It summarizes the
+// transcript since the last checkpoint, merges it into the session summary, and
+// saves the offset and time only after that succeeds.
+func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePath, agent string, h hookInput, transcript string, logw io.Writer) error {
+	if !cfg.Checkpoint.Enabled {
+		return nil
+	}
+	done, err := loadState(statePath)
+	if err != nil {
+		return err
+	}
+	if _, ok := done[h.SessionID]; ok {
+		return nil // the session already ended; SessionEnd owns the rest
+	}
+	if transcript == "" {
+		if transcript, err = transcriptPath(agent, h); err != nil {
+			return err
+		}
+	}
+	dir := sessionsDirFrom(statePath)
+	release, ok, err := acquireLock(lockPath(dir, h.SessionID), 0)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		fmt.Fprintf(logw, "recallmem: session %s checkpoint skipped: another run holds the lock\n", h.SessionID)
+		return nil
+	}
+	defer release()
+
+	st, err := loadSession(dir, h.SessionID)
+	if err != nil {
+		return err
+	}
+	data, consumed, err := readSince(transcript, st.Offset, false)
+	if err != nil {
+		return err
+	}
+	turns, err := parseTranscript(agent, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	turns, private := hidePrivate(turns)
+	if len(turns) == 0 {
+		// Nothing to say, so the offset moves on. This is not a failure.
+		st.Offset += consumed
+		st.Checkpointed = now().UTC().Format(time.RFC3339)
+		return saveSession(dir, h.SessionID, st)
+	}
+	project, err := eng.projectFor(h.CWD)
+	if err != nil {
+		return err
+	}
+	turns, err = prepareTurns(cfg, project, h.SessionID, turns, private, logw)
+	if err != nil {
+		return err
+	}
+	summary, err := mergeSummary(ctx, cfg, h.SessionID, st.Summary, turns, logw)
+	if err != nil {
+		return err
+	}
+	if err := eng.saveSummary(h.SessionID, project, h.CWD, summary); err != nil {
+		return err
+	}
+	if err := updateBrief(ctx, cfg, eng, project, h.CWD, summary, logw); err != nil {
+		fmt.Fprintf(logw, "recallmem: session %s: project brief not updated: %v\n", h.SessionID, err)
+	}
+	st.Offset += consumed
+	st.Summary = summary
+	st.Checkpointed = now().UTC().Format(time.RFC3339)
+	fmt.Fprintf(logw, "recallmem: session %s checkpoint saved (%d bytes of transcript)\n", h.SessionID, consumed)
+	return saveSession(dir, h.SessionID, st)
+}

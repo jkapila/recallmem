@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -62,12 +63,32 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 			return err
 		}
 	}
-	f, err := os.Open(transcript)
+	// Checkpoints may have summarized the start of the session. Then only the rest is read,
+	// and it is merged into the saved session summary.
+	dir := sessionsDirFrom(statePath)
+	release, ok, err := acquireLock(lockPath(dir, h.SessionID), 5*time.Minute)
 	if err != nil {
-		return fmt.Errorf("transcript: %w", err)
+		return err
 	}
-	turns, err := parseTranscript(agent, f)
-	f.Close()
+	if !ok {
+		return fmt.Errorf("session %s: a checkpoint is still running; try again later", h.SessionID)
+	}
+	defer release()
+	st, err := loadSession(dir, h.SessionID)
+	if err != nil {
+		return err
+	}
+	var prev string
+	var offset int64
+	if st.Summary != "" && st.Offset > 0 {
+		prev, offset = st.Summary, st.Offset
+		fmt.Fprintf(logw, "recallmem: session %s: merging the transcript after the last checkpoint\n", h.SessionID)
+	}
+	data, _, err := readSince(transcript, offset, true)
+	if err != nil {
+		return err
+	}
+	turns, err := parseTranscript(agent, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -79,34 +100,11 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	if err != nil {
 		return err
 	}
-	remote := !cfg.isLocal()
-	if remote && !slices.Contains(cfg.RemoteProjects, project) {
-		return skip(logw, h.SessionID, "remote base_url and project "+project+" is not in privacy.remote_projects")
+	turns, err = prepareTurns(cfg, project, h.SessionID, turns, private, logw)
+	if err != nil {
+		return err
 	}
-	if cfg.Redact || remote {
-		var hits []string
-		for i := range turns {
-			var found []string
-			turns[i].Text, found = redact(turns[i].Text)
-			hits = append(hits, found...)
-		}
-		fmt.Fprintf(logw, "recallmem: session %s private=%d redacted: %s\n", h.SessionID, private, hitSummary(hits))
-		// Fail closed only for an unterminated PEM key: masking may have cut it short. Other hits are already masked.
-		for _, rule := range hits {
-			if remote && rule == "pem-partial" {
-				return skip(logw, h.SessionID, "remote base_url and redaction unsure ("+rule+" found)")
-			}
-		}
-	} else {
-		fmt.Fprintf(logw, "recallmem: session %s private=%d redaction off (local base_url)\n", h.SessionID, private)
-	}
-	// The transcript budget also has to leave room for the prompt inside llm.max_input_tokens.
-	before := renderTurns(turns)
-	turns = trimTail(turns, min(cfg.MaxTokens, cfg.MaxInputTokens-len(summaryPrompt)/4))
-	if renderTurns(turns) != before {
-		fmt.Fprintf(logw, "recallmem: session %s transcript trimmed to the newest turns\n", h.SessionID)
-	}
-	summary, err := sectionReply(ctx, cfg, summarySet, summaryPrompt, renderTurns(turns), cfg.MaxOutputTokens, logw)
+	summary, err := mergeSummary(ctx, cfg, h.SessionID, prev, turns, logw)
 	if err != nil {
 		return err
 	}
@@ -119,6 +117,65 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	}
 	return markDone(statePath, h.SessionID)
 }
+
+// prepareTurns applies the privacy policy to the turns before any LLM call: the
+// project allow-list for a remote endpoint, then redaction. It returns a errSkip
+// when the session must not be sent.
+func prepareTurns(cfg Config, project, sessionID string, turns []Turn, private int, logw io.Writer) ([]Turn, error) {
+	remote := !cfg.isLocal()
+	if remote && !slices.Contains(cfg.RemoteProjects, project) {
+		return nil, skip(logw, sessionID, "remote base_url and project "+project+" is not in privacy.remote_projects")
+	}
+	if !cfg.Redact && !remote {
+		fmt.Fprintf(logw, "recallmem: session %s private=%d redaction off (local base_url)\n", sessionID, private)
+		return turns, nil
+	}
+	var hits []string
+	for i := range turns {
+		var found []string
+		turns[i].Text, found = redact(turns[i].Text)
+		hits = append(hits, found...)
+	}
+	fmt.Fprintf(logw, "recallmem: session %s private=%d redacted: %s\n", sessionID, private, hitSummary(hits))
+	// Fail closed only for an unterminated PEM key: masking may have cut it short. Other hits are already masked.
+	for _, rule := range hits {
+		if remote && rule == "pem-partial" {
+			return nil, skip(logw, sessionID, "remote base_url and redaction unsure ("+rule+" found)")
+		}
+	}
+	return turns, nil
+}
+
+// mergeSummary writes the session summary for turns. With no previous summary it is
+// a fresh summary of the transcript. With one, the model gets the previous summary and
+// only the new turns, and returns the full updated summary in the same sections.
+func mergeSummary(ctx context.Context, cfg Config, sessionID, prev string, turns []Turn, logw io.Writer) (string, error) {
+	system := summaryPrompt
+	if prev != "" {
+		system += mergePrompt
+	}
+	// The transcript budget has to leave room for the prompt and the previous summary inside llm.max_input_tokens.
+	overhead := len(system) / 4
+	if prev != "" {
+		overhead += len(prev) / 4
+	}
+	before := renderTurns(turns)
+	turns = trimTail(turns, min(cfg.MaxTokens, cfg.MaxInputTokens-overhead))
+	if renderTurns(turns) != before {
+		fmt.Fprintf(logw, "recallmem: session %s transcript trimmed to the newest turns\n", sessionID)
+	}
+	user := renderTurns(turns)
+	if prev != "" {
+		user = "CURRENT SUMMARY:\n" + prev + "\n\nNEW TRANSCRIPT:\n" + user
+	}
+	return sectionReply(ctx, cfg, summarySet, system, user, cfg.MaxOutputTokens, logw)
+}
+
+// mergePrompt is added to summaryPrompt when a previous summary is merged in.
+const mergePrompt = `
+
+You are updating an existing summary of this same session. The user message holds CURRENT SUMMARY, the summary so far, and NEW TRANSCRIPT, what happened since. Reply with the full updated summary in the same headings. Keep what is still true, add what is new, and do not repeat an item.
+`
 
 func skip(logw io.Writer, session, reason string) error {
 	fmt.Fprintf(logw, "recallmem: session %s skipped: %s\n", session, reason)
@@ -182,6 +239,7 @@ func cmdSummarizeRun(args []string, stderr io.Writer) int {
 	session := fs.String("session", "", "session id")
 	cwd := fs.String("cwd", "", "working directory")
 	transcript := fs.String("transcript", "", "transcript path (optional)")
+	mode := fs.String("mode", "end", "end (session finished) or checkpoint (rolling, mid-session)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -191,6 +249,10 @@ func cmdSummarizeRun(args []string, stderr io.Writer) int {
 	}
 	if *session == "" {
 		fmt.Fprintln(stderr, "recallmem summarize-run: --session is required")
+		return 2
+	}
+	if *mode != "end" && *mode != "checkpoint" {
+		fmt.Fprintf(stderr, "recallmem summarize-run: --mode must be end or checkpoint, got %q\n", *mode)
 		return 2
 	}
 	cfg, err := loadConfig()
@@ -207,7 +269,12 @@ func cmdSummarizeRun(args []string, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	h := hookInput{SessionID: *session, CWD: *cwd, TranscriptPath: *transcript}
-	err = runSummary(ctx, cfg, newEngram(10*time.Second), statePath, *agent, h, *transcript, stderr)
+	eng := newEngram(10 * time.Second)
+	if *mode == "checkpoint" {
+		err = runCheckpointSummary(ctx, cfg, eng, statePath, *agent, h, *transcript, stderr)
+	} else {
+		err = runSummary(ctx, cfg, eng, statePath, *agent, h, *transcript, stderr)
+	}
 	var skipped errSkip
 	if errors.As(err, &skipped) {
 		return 0 // not a failure; the session stays unmarked
