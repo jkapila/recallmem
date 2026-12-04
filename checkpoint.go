@@ -26,10 +26,30 @@ type sessionState struct {
 	Offset       int64  `json:"offset"`                 // transcript bytes already summarized (whole lines only)
 	Checkpointed string `json:"checkpointed,omitempty"` // RFC 3339 time of the last checkpoint, or of the first sighting
 	Summary      string `json:"summary,omitempty"`      // the session summary as last saved; the next one merges into it
+
+	// The fast path (PostToolUse, Stop) scans from ScanOffset and keeps running counts
+	// until a checkpoint succeeds. Offset is only for summaries.
+	ScanOffset    int64  `json:"scan_offset,omitempty"`
+	PendingTools  int    `json:"pending_tools,omitempty"`  // tool calls since the last successful checkpoint
+	PendingTokens int    `json:"pending_tokens,omitempty"` // estimated new text since the last successful checkpoint
+	LastScan      string `json:"last_scan,omitempty"`      // RFC 3339 time of the last scan; a scan under scanDebounce ago is skipped
+
+	// What retry needs to run the session again, and why its last attempt failed.
+	Session    string `json:"session,omitempty"`
+	Agent      string `json:"agent,omitempty"`
+	CWD        string `json:"cwd,omitempty"`
+	Transcript string `json:"transcript,omitempty"`
+	Mode       string `json:"mode,omitempty"` // "end" or "checkpoint": the mode of the failed attempt
+	LastError  string `json:"last_error,omitempty"`
+	ErrorAt    string `json:"error_at,omitempty"`
 }
 
 // lockStale is how old a lock file may be before it is ignored (a crashed run).
 const lockStale = 10 * time.Minute
+
+// scanDebounce is the least time between two fast-path scans of one session. A hook
+// that fires within it returns before it reads the transcript.
+const scanDebounce = 15 * time.Second
 
 // startCheckpoint starts summarize-run for a checkpoint. A variable so tests can see the call.
 var startCheckpoint = startDetached
@@ -204,8 +224,8 @@ func estimateTokens(turns []Turn) int {
 
 // checkpointDue reports whether a threshold is reached. The time is compared
 // with the last checkpoint, so a state with no time must be given one first.
-func checkpointDue(st sessionState, tools int, cfg CheckpointConfig, at time.Time) bool {
-	if tools >= cfg.EveryTools {
+func checkpointDue(st sessionState, cfg CheckpointConfig, at time.Time) bool {
+	if st.PendingTools >= cfg.EveryTools {
 		return true
 	}
 	last, err := time.Parse(time.RFC3339, st.Checkpointed)
@@ -248,16 +268,12 @@ func cmdCheckpoint(args []string, stdin io.Reader, stderr io.Writer) int {
 	return 0
 }
 
-// checkpointIfDue is the fast path. No LLM call, no engram call.
+// checkpointIfDue is the fast path, run on every PostToolUse and Stop hook. It returns
+// before it reads the transcript when the last scan was under scanDebounce ago.
+// Otherwise it reads only the bytes after ScanOffset, adds them to the pending counters,
+// and starts summarize-run detached when a threshold is reached. No LLM call, no engram call.
 func checkpointIfDue(cfg Config, agent string, h hookInput) error {
 	dir, err := sessionsDir()
-	if err != nil {
-		return err
-	}
-	if lockFresh(lockPath(dir, h.SessionID)) {
-		return nil // a checkpoint is already running for this session
-	}
-	transcript, err := transcriptPath(agent, h)
 	if err != nil {
 		return err
 	}
@@ -266,27 +282,39 @@ func checkpointIfDue(cfg Config, agent string, h hookInput) error {
 		return err
 	}
 	at := now()
-	if st.Checkpointed == "" {
-		// First sighting: the minutes clock starts here. Saved so it survives the process.
-		st.Checkpointed = at.UTC().Format(time.RFC3339)
-		if err := saveSession(dir, h.SessionID, st); err != nil {
-			return err
-		}
+	if last, err := time.Parse(time.RFC3339Nano, st.LastScan); err == nil && at.Sub(last) < scanDebounce {
+		return nil
 	}
-	data, _, err := readSince(transcript, st.Offset, false)
+	if lockFresh(lockPath(dir, h.SessionID)) {
+		return nil // a checkpoint is already running for this session
+	}
+	transcript, err := transcriptPath(agent, h)
 	if err != nil {
 		return err
 	}
-	if !checkpointDue(st, countTools(agent, data), cfg.Checkpoint, at) {
-		return nil
+	if st.Checkpointed == "" {
+		// First sighting: the minutes clock starts here. Saved so it survives the process.
+		st.Checkpointed = at.UTC().Format(time.RFC3339)
+	}
+	data, consumed, err := readSince(transcript, st.ScanOffset, false)
+	if err != nil {
+		return err
 	}
 	turns, err := parseTranscript(agent, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	turns, _ = hidePrivate(turns)
-	if estimateTokens(turns) < cfg.Checkpoint.MinNewTokens {
-		return nil // keep counting; the next turn checks again
+	st.ScanOffset += consumed
+	st.PendingTools += countTools(agent, data)
+	st.PendingTokens += estimateTokens(turns)
+	st.LastScan = at.UTC().Format(time.RFC3339Nano)
+	st.Session, st.Agent, st.CWD, st.Transcript = h.SessionID, agent, h.CWD, transcript
+	if err := saveSession(dir, h.SessionID, st); err != nil {
+		return err
+	}
+	if !checkpointDue(st, cfg.Checkpoint, at) || st.PendingTokens < cfg.Checkpoint.MinNewTokens {
+		return nil // keep counting; the next hook checks again
 	}
 	logPath, err := summarizeLogPath()
 	if err != nil {
@@ -295,6 +323,17 @@ func checkpointIfDue(cfg Config, agent string, h hookInput) error {
 	run := []string{"summarize-run", "--mode", "checkpoint", "--agent", agent,
 		"--session", h.SessionID, "--cwd", h.CWD, "--transcript", transcript}
 	return startCheckpoint(run, logPath)
+}
+
+// updateSession loads the session state, applies change and saves it. It reloads first,
+// so fields another process wrote since this run began are kept.
+func updateSession(dir, id string, change func(*sessionState)) error {
+	st, err := loadSession(dir, id)
+	if err != nil {
+		return err
+	}
+	change(&st)
+	return saveSession(dir, id, st)
 }
 
 // runCheckpointSummary is summarize-run --mode checkpoint. It summarizes the
@@ -342,9 +381,11 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 	turns, private := hidePrivate(turns)
 	if len(turns) == 0 {
 		// Nothing to say, so the offset moves on. This is not a failure.
-		st.Offset += consumed
-		st.Checkpointed = now().UTC().Format(time.RFC3339)
-		return saveSession(dir, h.SessionID, st)
+		return updateSession(dir, h.SessionID, func(s *sessionState) {
+			s.Offset += consumed
+			s.Checkpointed = now().UTC().Format(time.RFC3339)
+			s.PendingTools, s.PendingTokens = 0, 0
+		})
 	}
 	if n := estimateTokens(turns); n < minSummaryTokens {
 		// Too little to summarize yet. The offset stays, so the text is kept for the next checkpoint.
@@ -369,9 +410,12 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 	if err := updateBrief(ctx, cfg, eng, project, h.CWD, summary, logw); err != nil {
 		fmt.Fprintf(logw, "recallmem: session %s: project brief not updated: %v\n", h.SessionID, err)
 	}
-	st.Offset += consumed
-	st.Summary = summary
-	st.Checkpointed = now().UTC().Format(time.RFC3339)
 	fmt.Fprintf(logw, "recallmem: session %s checkpoint saved (%d bytes of transcript)\n", h.SessionID, consumed)
-	return saveSession(dir, h.SessionID, st)
+	return updateSession(dir, h.SessionID, func(s *sessionState) {
+		s.Offset += consumed
+		s.Summary = summary
+		s.Checkpointed = now().UTC().Format(time.RFC3339)
+		s.PendingTools, s.PendingTokens = 0, 0
+		s.LastError, s.ErrorAt = "", ""
+	})
 }

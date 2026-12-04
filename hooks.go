@@ -25,11 +25,13 @@ type hookSpec struct {
 var hookSpecs = map[string][]hookSpec{
 	agentClaude: {
 		{"SessionStart", "inject", "startup|resume|clear|compact", 10},
+		{"PostToolUse", "checkpoint", "", 5},
 		{"Stop", "checkpoint", "", 5},
 		{"SessionEnd", "summarize", "", 5},
 	},
 	agentCodex: {
 		{"SessionStart", "inject", "startup|resume|clear", 10},
+		{"PostToolUse", "checkpoint", "", 5},
 		{"Stop", "checkpoint", "", 5},
 		{"SessionEnd", "summarize", "", 5},
 	},
