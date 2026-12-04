@@ -1,10 +1,19 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "recallmem inject --agent codex" } ] }
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          { "type": "command", "command": "recallmem inject --agent codex", "timeout": 10 }
+        ]
+      }
     ],
     "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "recallmem summarize --agent codex" } ] }
+      {
+        "hooks": [
+          { "type": "command", "command": "recallmem summarize --agent codex", "timeout": 5 }
+        ]
+      }
     ]
   }
 }
