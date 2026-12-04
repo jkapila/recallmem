@@ -54,6 +54,7 @@ func (e *engram) projectInfo(cwd string) (string, string, error) {
 // observation is one row of engram's /observations/recent response.
 type observation struct {
 	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
 	Title     string `json:"title"`
 	Content   string `json:"content"`
 	CreatedAt string `json:"created_at"`

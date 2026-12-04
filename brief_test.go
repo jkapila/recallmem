@@ -411,3 +411,35 @@ func TestCleanBriefShortensHex(t *testing.T) {
 		t.Fatalf("hex shortening wrong: %q", got)
 	}
 }
+
+func TestSeedSkipsAgentmemoryAndUserAsksSummaries(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.recent = []map[string]any{
+		{"type": sessionSummaryType, "title": "Session summary: User asks about current session status", "session_id": "s-a", "content": "## Goal\nSKIP-ASKS\n"},
+		{"type": sessionSummaryType, "title": "Session summary", "session_id": "agentmemory-7f", "content": "## Goal\nSKIP-AGENTMEMORY\n"},
+		{"type": sessionSummaryType, "title": "Session summary", "session_id": "s-1", "content": "## Goal\nKEEP-ONE\n"},
+		{"type": sessionSummaryType, "title": "Session summary: User asks what changed", "session_id": "s-b", "content": "## Goal\nSKIP-ASKS-2\n"},
+		{"type": sessionSummaryType, "title": "Session summary", "session_id": "s-2", "content": "## Goal\nKEEP-TWO\n"},
+		{"type": sessionSummaryType, "title": "Session summary", "session_id": "agentmemory-9c", "content": "## Goal\nSKIP-AGENTMEMORY-2\n"},
+	}
+	isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"brief", "--seed", "--count", "5", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("brief --seed = %d, stderr=%s", code, errOut.String())
+	}
+	fake.mu.Lock()
+	input := userContent(t, fake.briefBodies[0])
+	fake.mu.Unlock()
+	for _, keep := range []string{"KEEP-ONE", "KEEP-TWO"} {
+		if !strings.Contains(input, keep) {
+			t.Errorf("%s missing from seed input", keep)
+		}
+	}
+	if strings.Contains(input, "SKIP-") {
+		t.Errorf("low-value summary reached the LLM:\n%s", input)
+	}
+	if !strings.Contains(errOut.String(), "brief seed used 2 session summaries; skipped 4") {
+		t.Errorf("stderr lacks the skip count: %q", errOut.String())
+	}
+}

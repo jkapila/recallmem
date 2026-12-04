@@ -232,9 +232,16 @@ func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string
 	return writeBrief(ctx, cfg, eng, project, cwd, input, logw)
 }
 
+// lowValueSummary reports a session summary the seed skips: one made by
+// agentmemory, or a generic "User asks" title.
+func lowValueSummary(o observation) bool {
+	return strings.HasPrefix(o.Title, "Session summary: User asks") || strings.HasPrefix(o.SessionID, "agentmemory-")
+}
+
 // seedInput is the text that brief --seed sends: the current brief and the newest
-// count session summaries. When the input would go over llm.max_input_tokens, the
-// oldest summaries are left out, and the log says how many were used.
+// count session summaries. Low-value summaries are skipped and not counted. When the
+// input would go over llm.max_input_tokens, the oldest summaries are left out, and the
+// log says how many were used.
 func seedInput(eng *engram, project string, cfg Config, count int, logw io.Writer) (string, error) {
 	obs, err := eng.recentObservations(project, recentFetchLimit)
 	if err != nil {
@@ -250,9 +257,13 @@ func seedInput(eng *engram, project string, cfg Config, count int, logw io.Write
 	var b strings.Builder
 	b.WriteString("CURRENT BRIEF:\n" + cur + "\n\nSESSION SUMMARIES, newest first:\n")
 	budget := cfg.MaxInputTokens*4 - utf8.RuneCountInString(briefPrompt(cfg, project))
-	total, n := 0, 0
+	total, n, skipped := 0, 0, 0
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
+			continue
+		}
+		if lowValueSummary(o) {
+			skipped++
 			continue
 		}
 		total++
@@ -269,11 +280,11 @@ func seedInput(eng *engram, project string, cfg Config, count int, logw io.Write
 	if n == 0 {
 		return "", fmt.Errorf("no session summaries for project %s fit in llm.max_input_tokens", project)
 	}
+	msg := fmt.Sprintf("recallmem: brief seed used %d session summaries", n)
 	if n < total && n < count {
-		fmt.Fprintf(logw, "recallmem: brief seed used %d of the newest %d summaries; the oldest were over llm.max_input_tokens\n", n, total)
-	} else {
-		fmt.Fprintf(logw, "recallmem: brief seed used %d session summaries\n", n)
+		msg = fmt.Sprintf("recallmem: brief seed used %d of the newest %d summaries; the oldest were over llm.max_input_tokens", n, total)
 	}
+	fmt.Fprintf(logw, "%s; skipped %d agentmemory or \"User asks\" summaries\n", msg, skipped)
 	return b.String(), nil
 }
 
