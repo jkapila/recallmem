@@ -43,3 +43,20 @@ Known caveats:
 - Strict check budget: testing about equal to build time; full checks once at the end.
 - Build before speculation: the user values real runs over speculative features.
 - Engram's own session-start text ("Memory from Previous Sessions") is not RecallMem output.
+
+## Measuring whether it helps (planned, small)
+
+- Version stamp: record RecallMem version and model in session state and summarize.log for every inject and summary, so a good or bad brief maps to exact code. Tag RecallMem releases in git (v0.1.0, ...).
+- `recallmem rate good|bad ["note"]`: appends one line (agent, project, session, last inject, note) to a local ratings.log. Never writes to memory. The bad notes become the improvement list; the viewer shows them later.
+- Signals per session, from transcripts RecallMem already reads: tool calls before the first real edit or answer, re-reads of files the summary already covers, stale claims at start, inject size and trims.
+- Weekly probe: in a fresh session per project ask "what do you know about this project, and what's next?" and compare with docs/STATUS.md and git log.
+- Attribution (other layers also inject: engram's own hook, agentmemory in Claude and Antigravity, the ponytail map in Codex): give inject a switch (`RECALLMEM_OFF=1` or `inject.enabled = false`) and run the probe with RecallMem on and off while the other layers stay as they are. Add a canary line to the injected text (for example `recallmem-id: <short id>`), so "did RecallMem's text reach the agent" is a yes/no question, not a guess.
+
+## Phase idea: memory backends other than engram
+
+The engram coupling is small: engram.go has 5 calls (projectFor, recentObservations, registerSession, saveSummary, plus the project info lookup), used from about 10 files. Plan:
+1. Put those behind a small `store` interface with no behaviour change; engram stays the default.
+2. Add a `files` store first: plain markdown under ~/.local/share/recallmem/<project>/ (no server, no dependency). It proves the interface, and it lets someone without engram use RecallMem.
+3. Add other stores (Cognee, Qdrant, mem0, ...) only when someone asks, each as a small adapter.
+Validation: the same test suite runs against every store (fake engram server, files store in a temp dir); one week of live use on the files store must give the same probe answers as engram.
+Public or private: keep it private while using it daily for 2-4 weeks with ratings. Go public once the store interface and the files store exist, the history rewrite is done, and the ratings show it helps.
