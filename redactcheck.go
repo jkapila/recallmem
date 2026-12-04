@@ -42,7 +42,7 @@ func cmdRedactCheck(args []string, stdout, stderr io.Writer) int {
 			*cwd = wd
 		}
 		eng := newEngram(10 * time.Second)
-		project, err := eng.projectFor(*cwd)
+		project, err := eng.ProjectFor(*cwd)
 		if err != nil {
 			fmt.Fprintln(stderr, "recallmem redact-check:", err)
 			return 1

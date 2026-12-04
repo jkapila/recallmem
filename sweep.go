@@ -135,7 +135,7 @@ func saveWatermarks(path string, m map[string]string) error {
 // taken when watermark < last_modified <= now-sweepQuiet, so one modified just before
 // a sweep is picked up by the next one. The watermark moves to the cut-off only after the list was read.
 // A conversation whose attempt fails is recorded for retry and not tried again by sweeps.
-func sweepRun(ctx context.Context, cfg Config, eng *engram, statePath, dir string, logw io.Writer) error {
+func sweepRun(ctx context.Context, cfg Config, eng store, statePath, dir string, logw io.Writer) error {
 	root, err := antigravityDir()
 	if err != nil {
 		return err

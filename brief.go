@@ -17,10 +17,6 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	briefType = "project_brief"
-)
-
 const briefPromptTemplate = `You maintain the PROJECT BRIEF for the project "{PROJECT}": a short, always-current note for the next coding agent on this project.
 You get the current brief (it may be empty) and session summaries of recent work. Merge them into the brief.
 Session summaries are NEWEST FIRST, each headed with its date. A newer fact supersedes an older one. Anything a newer
@@ -69,8 +65,8 @@ func newestBrief(obs []observation) string {
 // currentBrief reads the project's brief from engram, or from the local copy
 // when engram has none in its newest rows. Engram's type filter does not work,
 // so the type is matched here.
-func currentBrief(eng *engram, project string) (string, error) {
-	obs, err := eng.recentObservations(project, recentFetchLimit)
+func currentBrief(eng store, project string) (string, error) {
+	obs, err := eng.RecentObservations(project, recentFetchLimit)
 	if err != nil {
 		return "", err
 	}
@@ -160,19 +156,12 @@ func redactForLLM(cfg Config, text string) (string, []string, error) {
 // saveBrief upserts the project brief in engram, then writes the local copy.
 // Engram keeps one row per project and topic key. The local copy lets a later
 // merge recover the brief when engram's newest rows no longer include it.
-func saveBrief(eng *engram, project, cwd, content string) error {
+func saveBrief(eng store, project, cwd, content string) error {
 	sid := briefSessionID(project)
-	if err := eng.registerSession(sid, project, cwd); err != nil {
+	if err := eng.RegisterSession(sid, project, cwd); err != nil {
 		return err
 	}
-	if err := eng.postJSON("/observations", map[string]any{
-		"session_id": sid,
-		"type":       briefType,
-		"title":      "Project brief: " + project,
-		"content":    content,
-		"project":    project,
-		"topic_key":  "recallmem/project/" + project,
-	}); err != nil {
+	if err := eng.SaveBrief(sid, project, content); err != nil {
 		return err
 	}
 	path, err := briefFile(project)
@@ -187,7 +176,7 @@ func saveBrief(eng *engram, project, cwd, content string) error {
 
 // writeBrief runs the brief LLM call on input, then saves the result. It returns
 // the saved brief.
-func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, input string, logw io.Writer) (string, error) {
+func writeBrief(ctx context.Context, cfg Config, eng store, project, cwd, input string, logw io.Writer) (string, error) {
 	text, hits, err := redactForLLM(cfg, input)
 	if err != nil {
 		return "", err
@@ -209,7 +198,7 @@ func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, inpu
 
 // updateBrief merges a new session summary into the project brief. It is called
 // after the summary is saved; an error here does not undo the summary.
-func updateBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, summary string, logw io.Writer) error {
+func updateBrief(ctx context.Context, cfg Config, eng store, project, cwd, summary string, logw io.Writer) error {
 	old, err := currentBrief(eng, project)
 	if err != nil {
 		return err
@@ -231,7 +220,7 @@ func dateOf(o observation) string {
 }
 
 // seedBrief builds a first brief from the newest session summaries in one LLM call.
-func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string, count int, logw io.Writer) (string, error) {
+func seedBrief(ctx context.Context, cfg Config, eng store, project, cwd string, count int, logw io.Writer) (string, error) {
 	input, err := seedInput(eng, project, cfg, count, logw)
 	if err != nil {
 		return "", err
@@ -249,8 +238,8 @@ func lowValueSummary(o observation) bool {
 // count session summaries. Low-value summaries are skipped and not counted. When the
 // input would go over llm.max_input_tokens, the oldest summaries are left out, and the
 // log says how many were used.
-func seedInput(eng *engram, project string, cfg Config, count int, logw io.Writer) (string, error) {
-	obs, err := eng.recentObservations(project, recentFetchLimit)
+func seedInput(eng store, project string, cfg Config, count int, logw io.Writer) (string, error) {
+	obs, err := eng.RecentObservations(project, recentFetchLimit)
 	if err != nil {
 		return "", err
 	}
@@ -314,7 +303,7 @@ func cmdBrief(args []string, stdout, stderr io.Writer) int {
 		*cwd = wd
 	}
 	eng := newEngram(10 * time.Second)
-	project, err := eng.projectFor(*cwd)
+	project, err := eng.ProjectFor(*cwd)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem brief:", err)
 		return 1

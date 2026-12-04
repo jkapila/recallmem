@@ -55,7 +55,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	cfg := checkConfig(r)
 	eng := newEngram(3 * time.Second)
 	checkEngram(r, eng)
-	project, source, perr := eng.projectInfo(*cwd)
+	project, source, perr := eng.ProjectInfo(*cwd)
 	if perr != nil {
 		r.line("✗", "project: "+perr.Error())
 	} else {

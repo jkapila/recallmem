@@ -57,7 +57,7 @@ func (e errSkip) Error() string { return e.reason }
 // runSummary summarizes one session and saves it to engram. Any failure leaves
 // the session unmarked, so a later run can try again. logw gets one line per
 // session: the redaction counts, and the reason for a skip.
-func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, agent string, h hookInput, transcript string, logw io.Writer) error {
+func runSummary(ctx context.Context, cfg Config, eng store, statePath string, agent string, h hookInput, transcript string, logw io.Writer) error {
 	done, err := loadState(statePath)
 	if err != nil {
 		return err
@@ -108,7 +108,7 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 		fmt.Fprintf(logw, "recallmem: session %s: skipped, too short (%d tokens)\n", h.SessionID, n)
 		return markDone(statePath, h.SessionID) // nothing worth a summary; do not retry
 	}
-	project, err := eng.projectFor(h.CWD)
+	project, err := eng.ProjectFor(h.CWD)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	if err != nil {
 		return err
 	}
-	if err := eng.saveSummary(h.SessionID, project, h.CWD, summary); err != nil {
+	if err := eng.SaveSummary(h.SessionID, project, h.CWD, summary); err != nil {
 		return err
 	}
 	// The summary is kept even if the brief fails; the session is still done.

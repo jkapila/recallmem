@@ -17,7 +17,7 @@ import (
 // written to the session state file (error, time and mode) so `recallmem retry` can
 // run the session again. A skipped session is not a failure and is not recorded.
 // summarize-run, the Antigravity sweep and retry all go through here.
-func runRecorded(ctx context.Context, cfg Config, eng *engram, statePath, mode, agent string, h hookInput, transcript string, logw io.Writer) error {
+func runRecorded(ctx context.Context, cfg Config, eng store, statePath, mode, agent string, h hookInput, transcript string, logw io.Writer) error {
 	var err error
 	if mode == "checkpoint" {
 		err = runCheckpointSummary(ctx, cfg, eng, statePath, agent, h, transcript, logw)
@@ -111,7 +111,7 @@ func cmdRetry(args []string, stdout, stderr io.Writer) int {
 	}
 	var todo []item
 	for _, st := range waiting {
-		p, _ := eng.projectFor(st.CWD) // engram may be down; the project then shows as unknown
+		p, _ := eng.ProjectFor(st.CWD) // engram may be down; the project then shows as unknown
 		if *project != "" && p != *project {
 			continue
 		}

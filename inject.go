@@ -11,10 +11,8 @@ import (
 )
 
 const (
-	sectionBytes       = 1200 // cap for each of the Goal and Next steps texts (not configurable)
-	recentFetchLimit   = 200  // observations read from engram to find the last summary
-	sessionSummaryType = "session_summary"
-	trimmedMark        = "(trimmed)" // shown where a section was cut
+	sectionBytes = 1200        // cap for each of the Goal and Next steps texts (not configurable)
+	trimmedMark  = "(trimmed)" // shown where a section was cut
 )
 
 // cmdInject prints the session-start context for the hook's project to stdout.
@@ -93,12 +91,12 @@ func cmdShow(args []string, stdout, stderr io.Writer) int {
 // buildInject asks engram for the project of cwd and renders the session-start
 // text. It also returns how many recent titles were cut to fit the budget. A project
 // with no observations and no local brief is new: it gets the first-session block.
-func buildInject(eng *engram, cwd string, cfg Config, mode firstRunMode, logw io.Writer) (string, int, error) {
-	project, err := eng.projectFor(cwd)
+func buildInject(eng store, cwd string, cfg Config, mode firstRunMode, logw io.Writer) (string, int, error) {
+	project, err := eng.ProjectFor(cwd)
 	if err != nil {
 		return "", 0, err
 	}
-	obs, err := eng.recentObservations(project, recentFetchLimit)
+	obs, err := eng.RecentObservations(project, recentFetchLimit)
 	if err != nil {
 		return "", 0, err
 	}

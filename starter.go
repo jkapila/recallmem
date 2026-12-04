@@ -117,7 +117,7 @@ func launchStarter(project, cwd string, rec projectRecord, logw io.Writer) {
 // runStarter builds the starter brief for project from the docs at the git root of cwd.
 // It runs the same privacy policy as the brief: a remote endpoint needs the project in
 // privacy.remote_projects, and writeBrief redacts the text (failing closed on an unterminated PEM key).
-func runStarter(ctx context.Context, cfg Config, eng *engram, project, cwd string, logw io.Writer) error {
+func runStarter(ctx context.Context, cfg Config, eng store, project, cwd string, logw io.Writer) error {
 	if !cfg.isLocal() && !slices.Contains(cfg.RemoteProjects, project) {
 		fmt.Fprintf(logw, "recallmem: starter brief for %s skipped: remote base_url and project is not in privacy.remote_projects\n", project)
 		return nil

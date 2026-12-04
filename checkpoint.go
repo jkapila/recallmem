@@ -367,7 +367,7 @@ func updateSession(dir, id string, change func(*sessionState)) error {
 // runCheckpointSummary is summarize-run --mode checkpoint. It summarizes the
 // transcript since the last checkpoint, merges it into the session summary, and
 // saves the offset and time only after that succeeds.
-func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePath, agent string, h hookInput, transcript string, logw io.Writer) error {
+func runCheckpointSummary(ctx context.Context, cfg Config, eng store, statePath, agent string, h hookInput, transcript string, logw io.Writer) error {
 	if !cfg.Checkpoint.Enabled {
 		return nil
 	}
@@ -424,7 +424,7 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 		fmt.Fprintf(logw, "recallmem: session %s: skipped, too short (%d tokens)\n", h.SessionID, n)
 		return nil
 	}
-	project, err := eng.projectFor(h.CWD)
+	project, err := eng.ProjectFor(h.CWD)
 	if err != nil {
 		return err
 	}
@@ -436,7 +436,7 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 	if err != nil {
 		return err
 	}
-	if err := eng.saveSummary(h.SessionID, project, h.CWD, summary); err != nil {
+	if err := eng.SaveSummary(h.SessionID, project, h.CWD, summary); err != nil {
 		return err
 	}
 	if err := updateBrief(ctx, cfg, eng, project, h.CWD, summary, logw); err != nil {
