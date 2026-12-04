@@ -176,8 +176,8 @@ func TestSummarizePolicy(t *testing.T) {
 			}
 
 			fake.mu.Lock()
-			sent := fake.llmCalls == 1
-			body := fake.llmBody
+			sent := fake.llmCalls > 0
+			body := strings.Join(fake.llmBodies, "\n") // every request, summary and brief
 			fake.mu.Unlock()
 			if sent != tt.wantSent {
 				t.Fatalf("llm called = %v, want %v", sent, tt.wantSent)

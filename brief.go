@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	briefType      = "project_brief"
+	briefBytes     = 1500 // cap for the brief in the file and in inject
+	briefSeedCount = 10   // session summaries that `brief --seed` reads
+)
+
+const briefPrompt = `You maintain the PROJECT BRIEF: a short, always-current note for the next coding agent on this project.
+You get the current brief (it may be empty) and input about new work. Merge the new input into the brief.
+Keep what is still true. Drop stale items. Record each decision with the reason for it.
+Use exactly these sections, in this order, and nothing else:
+
+## Overall goal
+One or two sentences.
+
+## Current state
+Bullet list of what works and what is in progress.
+
+## Decisions
+Bullet list. Each item states the decision and why.
+
+## Open ideas
+Bullet list of ideas not yet decided.
+
+## Pitfalls
+Bullet list of gotchas to avoid.
+
+Keep the whole brief under 250 words, and under 1500 bytes. Do not invent facts that are not in the input.`
+
+// briefSessionID is the engram session that brief observations are written under.
+// The brief belongs to the project, not to one session.
+func briefSessionID(project string) string { return "recallmem-brief-" + project }
+
+// newestBrief returns the content of the newest project brief in obs, or "".
+func newestBrief(obs []observation) string {
+	for _, o := range obs {
+		if o.Type == briefType {
+			return o.Content
+		}
+	}
+	return ""
+}
+
+// currentBrief reads the project's brief from engram. Engram's type filter does
+// not work, so the type is matched here.
+func currentBrief(eng *engram, project string) (string, error) {
+	obs, err := eng.recentObservations(project, recentFetchLimit)
+	if err != nil {
+		return "", err
+	}
+	return newestBrief(obs), nil
+}
+
+// cleanBrief checks that the model returned a brief and caps it at briefBytes,
+// cutting at a line boundary.
+func cleanBrief(reply string) (string, error) {
+	s := strings.TrimSpace(reply)
+	if !strings.Contains(s, "## Overall goal") {
+		return "", errors.New("brief reply lacks the ## Overall goal section")
+	}
+	if len(s) > briefBytes {
+		s = truncateBytes(s, briefBytes)
+		if i := strings.LastIndex(s, "\n"); i > 0 {
+			s = s[:i]
+		}
+	}
+	return strings.TrimSpace(s), nil
+}
+
+// redactForLLM applies the privacy policy to text about to leave for the LLM.
+// For a remote endpoint it fails closed on a PEM key or an entropy token.
+func redactForLLM(cfg Config, text string) (string, []string, error) {
+	remote := !cfg.isLocal()
+	if !cfg.Redact && !remote {
+		return text, nil, nil
+	}
+	text, hits := redact(text)
+	for _, rule := range hits {
+		if remote && (rule == "entropy" || rule == "pem-private-key") {
+			return "", hits, fmt.Errorf("redaction unsure (%s found), brief not updated", rule)
+		}
+	}
+	return text, hits, nil
+}
+
+// saveBrief upserts the project brief. Engram keeps one row per project and topic key.
+func saveBrief(eng *engram, project, cwd, content string) error {
+	sid := briefSessionID(project)
+	if err := eng.registerSession(sid, project, cwd); err != nil {
+		return err
+	}
+	return eng.postJSON("/observations", map[string]any{
+		"session_id": sid,
+		"type":       briefType,
+		"title":      "Project brief: " + project,
+		"content":    content,
+		"project":    project,
+		"topic_key":  "recallmem/project/" + project,
+	})
+}
+
+// writeBrief runs the brief LLM call on input, then saves the result. It returns
+// the saved brief.
+func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, input string, logw io.Writer) (string, error) {
+	text, hits, err := redactForLLM(cfg, input)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(logw, "recallmem: project %s brief input redacted: %s\n", project, hitSummary(hits))
+	reply, err := chatComplete(ctx, cfg, briefPrompt, text)
+	if err != nil {
+		return "", err
+	}
+	brief, err := cleanBrief(reply)
+	if err != nil {
+		return "", err
+	}
+	if err := saveBrief(eng, project, cwd, brief); err != nil {
+		return "", err
+	}
+	return brief, nil
+}
+
+// updateBrief merges a new session summary into the project brief. It is called
+// after the summary is saved; an error here does not undo the summary.
+func updateBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, summary string, logw io.Writer) error {
+	old, err := currentBrief(eng, project)
+	if err != nil {
+		return err
+	}
+	if old == "" {
+		old = "(none)"
+	}
+	_, err = writeBrief(ctx, cfg, eng, project, cwd, "CURRENT BRIEF:\n"+old+"\n\nNEW SESSION SUMMARY:\n"+summary, logw)
+	return err
+}
+
+// seedBrief builds a first brief from the newest session summaries in one LLM call.
+func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string, logw io.Writer) (string, error) {
+	obs, err := eng.recentObservations(project, recentFetchLimit)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("CURRENT BRIEF:\n(none)\n\nSESSION SUMMARIES, newest first:\n")
+	n := 0
+	for _, o := range obs {
+		if o.Type != sessionSummaryType {
+			continue
+		}
+		n++
+		fmt.Fprintf(&b, "\n--- session summary %d ---\n%s\n", n, o.Content)
+		if n == briefSeedCount {
+			break
+		}
+	}
+	if n == 0 {
+		return "", fmt.Errorf("no session summaries for project %s", project)
+	}
+	return writeBrief(ctx, cfg, eng, project, cwd, b.String(), logw)
+}
+
+// cmdBrief prints the project brief, or with --seed builds and saves a first one.
+func cmdBrief(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("brief", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cwd := fs.String("cwd", "", "directory whose project to use (default: current directory)")
+	seed := fs.Bool("seed", false, "build a brief from the last session summaries and save it")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *cwd == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(stderr, "recallmem brief:", err)
+			return 1
+		}
+		*cwd = wd
+	}
+	eng := newEngram(10 * time.Second)
+	project, err := eng.projectFor(*cwd)
+	if err != nil {
+		fmt.Fprintln(stderr, "recallmem brief:", err)
+		return 1
+	}
+	if !*seed {
+		b, err := currentBrief(eng, project)
+		if err != nil {
+			fmt.Fprintln(stderr, "recallmem brief:", err)
+			return 1
+		}
+		if b == "" {
+			fmt.Fprintln(stderr, "recallmem brief: no brief yet for", project)
+			return 0
+		}
+		fmt.Fprintln(stdout, b)
+		return 0
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintln(stderr, "recallmem brief:", err)
+		return 1
+	}
+	if !cfg.isLocal() && !slices.Contains(cfg.RemoteProjects, project) {
+		fmt.Fprintf(stderr, "recallmem brief: remote base_url and project %s is not in privacy.remote_projects\n", project)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	b, err := seedBrief(ctx, cfg, eng, project, *cwd, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "recallmem brief --seed:", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, b)
+	return 0
+}

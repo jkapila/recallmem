@@ -103,6 +103,10 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	if err := eng.saveSummary(h.SessionID, project, h.CWD, summary); err != nil {
 		return err
 	}
+	// The summary is kept even if the brief fails; the session is still done.
+	if err := updateBrief(ctx, cfg, eng, project, h.CWD, summary, logw); err != nil {
+		fmt.Fprintf(logw, "recallmem: session %s: project brief not updated: %v\n", h.SessionID, err)
+	}
 	return markDone(statePath, h.SessionID)
 }
 

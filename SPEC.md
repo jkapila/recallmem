@@ -43,6 +43,7 @@ session end hook ──► recallmem summarize --agent <a>   (reads hook JSON on
                        2 keep the tail, trim to a token budget (default 8k)
                        3 call the summarizer LLM (OpenAI-compatible)
                        4 upsert into engram by topic key (no duplicates)
+                       5 merge the summary into the project brief (second LLM call, one per project)
 session start hook ─► recallmem inject --agent <a>
                        1 sweep: summarize unsummarized sessions (needed for Antigravity)
                        2 GET engram context for the project, cap to ~1.5k tokens
@@ -78,6 +79,7 @@ Goal, Instructions, Discoveries, Accomplished, Next steps, Relevant files. One m
 ## Phases
 
 1. **Summarize + inject** for Claude Code and Codex. Config, OpenAI-compatible client, engram writer, state file, `recallmem install <agent>`.
+   Also in phase 1: the project brief (one `project_brief` observation per project, merged after each summary; `recallmem brief [--seed]`, inject shows it first) and `recallmem doctor` (setup checks, `--no-llm` to skip the LLM request).
 2. **Antigravity + omp.** Session-start sweep for Antigravity (read its SQLite), TS extension for omp. Remove the gentle-ai-engram and agentmemory hooks they replace.
 3. **Code map** (the graphify part). A fast local index of symbols and references so agents search less. Inject only a short map of the files touched recently; answer the rest on demand through a CLI or MCP tool.
 4. **Subscription-backed summarizer.** A `cli` provider that runs an installed agent headless with the user's own subscription: `claude -p --model haiku`, `codex exec`, and `agy` if it has a headless mode. Must set a guard env var (`RECALLMEM_INNER=1`) so the inner session's own hooks do not recurse, and must respect each tool's rate limits and terms.

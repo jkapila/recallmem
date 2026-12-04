@@ -1,0 +1,266 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// observationsOfType returns the observations the fake engram received of one type.
+func observationsOfType(fake *fakeServers, typ string) []map[string]any {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	var out []map[string]any
+	for _, o := range fake.observations {
+		if o["type"] == typ {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// userContent returns the user message of a recorded chat request, with its JSON escapes undone.
+func userContent(t *testing.T, body string) string {
+	t.Helper()
+	var req struct {
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Messages) < 2 {
+		t.Fatalf("not a chat request: %v %s", err, body)
+	}
+	return req.Messages[1].Content
+}
+
+func runSummarize(t *testing.T, session, transcript string) string {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	args := []string{"summarize-run", "--agent", "claude", "--session", session, "--cwd", "/work/demo", "--transcript", transcript}
+	if code := run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("summarize-run %s = %d, stderr=%s", session, code, errOut.String())
+	}
+	return errOut.String()
+}
+
+func TestBriefCreatedThenUpdated(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+	isolateEnv(t, srv.URL, srv.URL)
+
+	fake.briefReply = "## Overall goal\nShip retry.\n## Current state\n- first pass"
+	runSummarize(t, "s-1", claudeTranscript(t, "first prompt"))
+	briefs := observationsOfType(fake, briefType)
+	if len(briefs) != 1 {
+		t.Fatalf("after first session: %d brief observations, want 1", len(briefs))
+	}
+	if briefs[0]["topic_key"] != "recallmem/project/demo" || briefs[0]["title"] != "Project brief: demo" ||
+		briefs[0]["content"] != fake.briefReply {
+		t.Fatalf("brief observation = %v", briefs[0])
+	}
+
+	// Engram serves the saved brief back; the second session must merge into it, not start over.
+	fake.mu.Lock()
+	fake.recent = []map[string]any{{"type": briefType, "title": "Project brief: demo", "content": fake.briefReply}}
+	fake.briefReply = "## Overall goal\nShip retry.\n## Current state\n- second pass"
+	fake.mu.Unlock()
+	runSummarize(t, "s-2", claudeTranscript(t, "second prompt"))
+
+	fake.mu.Lock()
+	secondBody := ""
+	if len(fake.briefBodies) == 2 {
+		secondBody = fake.briefBodies[1]
+	}
+	fake.mu.Unlock()
+	if secondBody == "" || !strings.Contains(userContent(t, secondBody), "- first pass") {
+		t.Fatalf("second brief call must include the current brief")
+	}
+	briefs = observationsOfType(fake, briefType)
+	if len(briefs) != 2 || briefs[1]["topic_key"] != "recallmem/project/demo" {
+		t.Fatalf("second brief should upsert under the same topic key: %v", briefs)
+	}
+	if !strings.Contains(briefs[1]["content"].(string), "second pass") {
+		t.Fatalf("second brief content = %v", briefs[1]["content"])
+	}
+}
+
+func TestBriefFailureKeepsSummary(t *testing.T) {
+	for name, reply := range map[string]string{
+		"empty reply": "",
+		"no sections": "Here is a summary of the project.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+			fake.briefReply = reply
+			statePath := isolateEnv(t, srv.URL, srv.URL)
+
+			var out, errOut bytes.Buffer
+			args := []string{"summarize-run", "--agent", "claude", "--session", "s-1", "--cwd", "/work/demo",
+				"--transcript", claudeTranscript(t, "prompt")}
+			if code := run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+				t.Fatalf("summarize-run = %d, want 0 (the session is still done), stderr=%s", code, errOut.String())
+			}
+			if !strings.Contains(errOut.String(), "project brief not updated") {
+				t.Errorf("log lacks the brief error: %q", errOut.String())
+			}
+			if n := len(observationsOfType(fake, sessionSummaryType)); n != 1 {
+				t.Errorf("session summaries saved = %d, want 1", n)
+			}
+			if n := len(observationsOfType(fake, briefType)); n != 0 {
+				t.Errorf("brief saved = %d, want 0", n)
+			}
+			state, err := loadState(statePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := state["s-1"]; !ok {
+				t.Errorf("session not marked done")
+			}
+		})
+	}
+}
+
+func TestBriefSkippedWhenRedactionUnsure(t *testing.T) {
+	const entropy = "Tq8mV2zR9kL4pX7wN1bH6cY3sJ0dF5gA8eU2iOwx"
+	// The summary itself carries a high-entropy token, so a remote brief call must not go out.
+	fake, srv := newFakeServers(t, "## Goal\nkey "+entropy+"\n")
+	old := http.DefaultClient.Transport
+	http.DefaultClient.Transport = remoteTransport{target: srv.URL}
+	t.Cleanup(func() { http.DefaultClient.Transport = old })
+	isolateEnv(t, remoteHost, srv.URL)
+	appendConfig(t, "[privacy]\nremote_projects = [\"demo\"]\n")
+
+	logText := runSummarize(t, "s-1", claudeTranscript(t, "clean prompt"))
+	if !strings.Contains(logText, "brief not updated") || !strings.Contains(logText, "entropy") {
+		t.Errorf("log = %q", logText)
+	}
+	fake.mu.Lock()
+	briefCalls := len(fake.briefBodies)
+	fake.mu.Unlock()
+	if briefCalls != 0 {
+		t.Fatalf("brief sent to remote endpoint despite entropy token")
+	}
+	if n := len(observationsOfType(fake, sessionSummaryType)); n != 1 {
+		t.Fatalf("summary saved = %d, want 1", n)
+	}
+}
+
+func TestBriefPrintsCurrent(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	isolateEnv(t, srv.URL, srv.URL)
+	var out, errOut bytes.Buffer
+
+	if code := run([]string{"brief", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 || out.Len() != 0 {
+		t.Fatalf("no brief: code %d, stdout %q", code, out.String())
+	}
+	fake.mu.Lock()
+	fake.recent = []map[string]any{{"type": briefType, "title": "Project brief: demo", "content": "## Overall goal\nShip retry."}}
+	fake.mu.Unlock()
+	if code := run([]string{"brief", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("brief = %d, stderr=%s", code, errOut.String())
+	}
+	if out.String() != "## Overall goal\nShip retry.\n" {
+		t.Fatalf("stdout = %q", out.String())
+	}
+}
+
+func TestBriefSeedUsesTenNewestSummaries(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	for i := 1; i <= 12; i++ {
+		fake.recent = append(fake.recent, map[string]any{"type": sessionSummaryType, "title": "Session summary",
+			"content": fmt.Sprintf("## Goal\nGoal %d\n", i)})
+	}
+	isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"brief", "--seed", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("brief --seed = %d, stderr=%s", code, errOut.String())
+	}
+	fake.mu.Lock()
+	if len(fake.briefBodies) != 1 {
+		t.Fatalf("brief calls = %d, want 1", len(fake.briefBodies))
+	}
+	input := userContent(t, fake.briefBodies[0])
+	fake.mu.Unlock()
+	for i := 1; i <= 12; i++ {
+		has := strings.Contains(input, fmt.Sprintf("Goal %d\n", i))
+		if want := i <= briefSeedCount; has != want {
+			t.Errorf("summary %d in seed input = %v, want %v", i, has, want)
+		}
+	}
+	if n := len(observationsOfType(fake, briefType)); n != 1 {
+		t.Fatalf("brief observations = %d, want 1", n)
+	}
+	if !strings.Contains(out.String(), "## Overall goal") {
+		t.Fatalf("seed did not print the brief: %q", out.String())
+	}
+}
+
+func TestCleanBriefCapsAtLimit(t *testing.T) {
+	long := "## Overall goal\n" + strings.Repeat("line of text that is about forty bytes\n", 60)
+	got, err := cleanBrief(long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > briefBytes || !strings.HasPrefix(got, "## Overall goal\n") {
+		t.Fatalf("len = %d, want <= %d with the heading kept", len(got), briefBytes)
+	}
+	if strings.HasSuffix(got, " ") || !strings.HasSuffix(got, "bytes") {
+		t.Fatalf("cut in the middle of a line: %q", got[len(got)-20:])
+	}
+	if _, err := cleanBrief("no headings here"); err == nil {
+		t.Fatal("a reply without the sections must be rejected")
+	}
+}
+
+func TestInjectOrderWithBrief(t *testing.T) {
+	obs := []observation{
+		{Type: briefType, Title: "Project brief: demo", Content: "## Overall goal\nShip retry.", CreatedAt: "2026-12-04 08:00:00"},
+		{Type: sessionSummaryType, Title: "Session summary: demo", Content: "## Goal\nShip retry.\n## Next Steps\nWrite tests.\n", CreatedAt: "2026-12-04 07:00:09"},
+		{Type: "decision", Title: "Use httptest fakes", CreatedAt: "2026-12-03 10:00:00"},
+	}
+	want := "## Project brief\n## Overall goal\nShip retry.\n\n" + demoInject
+	if got := renderInject(obs); got != want {
+		t.Fatalf("inject =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestInjectBudgetDropsRecentFirst(t *testing.T) {
+	obs := []observation{
+		{Type: briefType, Title: "Project brief: demo", Content: "## Overall goal\n" + strings.Repeat("g", 1400)},
+		{Type: sessionSummaryType, Title: "Session summary", CreatedAt: "2026-12-04 07:00:09",
+			Content: "## Goal\n" + strings.Repeat("a", 1200) + "\n## Next steps\n" + strings.Repeat("b", 1200)},
+	}
+	for i := 0; i < 15; i++ {
+		obs = append(obs, observation{Type: "note", Title: fmt.Sprintf("note %02d %s", i, strings.Repeat("x", 300)), CreatedAt: "2026-12-03 10:00:00"})
+	}
+	out := renderInject(obs)
+	if len(out) > injectBytes {
+		t.Fatalf("inject is %d bytes, cap %d", len(out), injectBytes)
+	}
+	for _, must := range []string{"## Project brief\n", "## Last session\n", "### Next steps\n", "## Recent memory\n"} {
+		if !strings.Contains(out, must) {
+			t.Errorf("missing %q", must)
+		}
+	}
+	if n := strings.Count(out, "- [note]"); n == 0 || n >= 15 {
+		t.Errorf("recent titles kept = %d, want some but not all", n)
+	}
+	if strings.Index(out, "## Project brief") > strings.Index(out, "## Last session") ||
+		strings.Index(out, "## Last session") > strings.Index(out, "## Recent memory") {
+		t.Errorf("section order is wrong")
+	}
+}
+
+func TestBriefTitlesStayOutOfRecentMemory(t *testing.T) {
+	obs := []observation{
+		{Type: briefType, Title: "Project brief: demo", Content: "## Overall goal\nx", CreatedAt: "2026-12-04 08:00:00"},
+		{Type: "decision", Title: "Use httptest fakes", CreatedAt: "2026-12-03 10:00:00"},
+	}
+	out := renderInject(obs)
+	if strings.Contains(out, "[project_brief]") || strings.Contains(out, "Project brief: demo") {
+		t.Fatalf("brief title leaked into the output: %q", out)
+	}
+}

@@ -17,28 +17,53 @@ import (
 type fakeServers struct {
 	mu           sync.Mutex
 	llmCalls     int
-	llmBody      string
+	llmBody      string   // the last summary request (not a brief request)
+	llmBodies    []string // every LLM request body
 	llmAuth      string
+	llmStatus    int    // non-zero: every LLM call answers with this status
+	briefReply   string // reply to a project brief request
+	briefBodies  []string
 	observations []map[string]any
 	sessions     []map[string]any
 	projectCwd   string
 	recent       []map[string]any // rows served by GET /observations/recent
 }
 
+// briefMarker is in the brief prompt only; the fake uses it to tell brief calls from summary calls.
+const briefMarker = "PROJECT BRIEF"
+
 func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Server) {
 	t.Helper()
-	fs := &fakeServers{}
+	fs := &fakeServers{briefReply: "## Overall goal\nFake brief.\n"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		isBrief := strings.Contains(string(b), briefMarker)
 		fs.mu.Lock()
 		fs.llmCalls++
-		fs.llmBody = string(b)
+		fs.llmBodies = append(fs.llmBodies, string(b))
+		if isBrief {
+			fs.briefBodies = append(fs.briefBodies, string(b))
+		} else {
+			fs.llmBody = string(b)
+		}
 		fs.llmAuth = r.Header.Get("Authorization")
+		status, reply := fs.llmStatus, summary
+		if isBrief {
+			reply = fs.briefReply
+		}
 		fs.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			io.WriteString(w, `{"error":{"message":"invalid api key"}}`)
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": summary}}},
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": reply}}},
 		})
+	})
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"status":"ok","version":"3.7.2"}`)
 	})
 	mux.HandleFunc("/project/current", func(w http.ResponseWriter, r *http.Request) {
 		fs.mu.Lock()
@@ -116,8 +141,9 @@ func TestSummarizeRunEndToEnd(t *testing.T) {
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if fake.llmCalls != 1 {
-		t.Fatalf("llm calls = %d, want 1", fake.llmCalls)
+	// One summary call and one project brief call.
+	if fake.llmCalls != 2 || len(fake.briefBodies) != 1 {
+		t.Fatalf("llm calls = %d, brief calls = %d, want 2 and 1", fake.llmCalls, len(fake.briefBodies))
 	}
 	if fake.llmAuth != "Bearer secret-key" {
 		t.Errorf("llm auth = %q", fake.llmAuth)
@@ -131,11 +157,11 @@ func TestSummarizeRunEndToEnd(t *testing.T) {
 	if fake.projectCwd != "/work/demo" {
 		t.Errorf("project asked for cwd %q", fake.projectCwd)
 	}
-	if len(fake.sessions) != 1 || fake.sessions[0]["id"] != "s-claude-1" || fake.sessions[0]["project"] != "demo" {
+	if len(fake.sessions) != 2 || fake.sessions[0]["id"] != "s-claude-1" || fake.sessions[0]["project"] != "demo" {
 		t.Errorf("session registration = %v", fake.sessions)
 	}
-	if len(fake.observations) != 1 {
-		t.Fatalf("observations = %d, want 1", len(fake.observations))
+	if len(fake.observations) != 2 {
+		t.Fatalf("observations = %d, want the summary and the brief", len(fake.observations))
 	}
 	obs := fake.observations[0]
 	if obs["topic_key"] != "recallmem/session/s-claude-1" || obs["project"] != "demo" ||
@@ -159,8 +185,8 @@ func TestSummarizeRunSkipsDoneSession(t *testing.T) {
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if fake.llmCalls != 1 || len(fake.observations) != 1 {
-		t.Fatalf("llm calls = %d, observations = %d; a done session must not be summarized twice", fake.llmCalls, len(fake.observations))
+	if fake.llmCalls != 2 || len(fake.observations) != 2 {
+		t.Fatalf("llm calls = %d, observations = %d; a done session must not be summarized twice (1 summary + 1 brief)", fake.llmCalls, len(fake.observations))
 	}
 	state, err := loadState(statePath)
 	if err != nil {

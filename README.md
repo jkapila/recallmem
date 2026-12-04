@@ -54,6 +54,9 @@ Before the LLM call, RecallMem masks secrets and PII in every turn. Each match b
 2. **Patterns**: provider keys (OpenAI, OpenRouter, Anthropic, GitHub, AWS, Google, Slack, Stripe), JWTs, `Bearer` and `Authorization:` values, PEM private keys, `key/token/secret/password = "value"` assignments (the name stays), passwords in URLs, email addresses and international phone numbers.
 3. **High-entropy tokens**: a 32+ character random-looking token. Git SHAs, UUIDs, file paths and plain words are not masked.
 
+The project brief call sends the current brief and the new summary through the same redaction. For a remote endpoint, a brief call is skipped
+(and logged) when redaction finds a PEM key or a high-entropy token.
+
 Redaction is a best effort, not a guarantee. Set `redact = true` (the default) for a local model too, and do not paste secrets into agent sessions.
 
 Config (`[privacy]`):
@@ -84,8 +87,11 @@ which starts a detached `summarize-run` and returns at once, so ending a session
 
 Inject prints at most 6000 bytes, in this order:
 
-1. `## Last session`: the Goal and Next steps text of the newest `session_summary` for the project, each cut to 1200 bytes.
-2. `## Recent memory`: the 15 newest observation titles for the project, one line each: `- [type] title (YYYY-MM-DD)`.
+1. `## Project brief`: the project brief, cut to 1500 bytes (see below).
+2. `## Last session`: the Goal and Next steps text of the newest `session_summary` for the project, each cut to 1200 bytes.
+3. `## Recent memory`: the 15 newest observation titles for the project, one line each: `- [type] title (YYYY-MM-DD)`.
+
+Over the 6000-byte cap, recent titles are dropped first. Summary and brief titles are never listed under Recent memory.
 
 If engram is down, or the project has nothing, inject prints nothing and exits 0.
 Every inject also writes exactly what it printed to `~/.local/state/recallmem/last-inject-<agent>.md`.
@@ -98,6 +104,17 @@ prints the same text as inject, does not write the last-inject file, and exits 1
 `instructions/AGENTS.snippet.md` is a short section you may paste into `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`.
 It tells the agent to read the injected memory first, and not to write summaries itself.
 
+### Project brief
+
+After each summary is saved, a second LLM call merges the session summary into one brief per project. The brief has five sections:
+`## Overall goal`, `## Current state`, `## Decisions` (with why), `## Open ideas` and `## Pitfalls`. It is stored in engram as one
+`project_brief` observation (topic key `recallmem/project/<project>`), so each run replaces the previous brief.
+The brief call uses the same privacy policy as the summary. If it fails, the summary is kept and the error goes to the log;
+the session is still marked done.
+
+To start a brief for a project that already has summaries, run `recallmem brief --seed`. It reads the last 10 session summaries
+in one LLM call and saves the result.
+
 ## Commands
 
 | Command | What it does |
@@ -105,7 +122,9 @@ It tells the agent to read the injected memory first, and not to write summaries
 | `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints the last session and recent memory for the project, capped at 6000 bytes. Prints nothing if engram is down. |
 | `recallmem show [--cwd DIR]` | Prints what inject would print for a directory. For humans; writes nothing. |
 | `recallmem summarize --agent claude\|codex` | Reads hook JSON on stdin, starts `summarize-run` detached, returns at once. |
-| `recallmem summarize-run ...` | Summarizes one session and saves it to engram. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
+| `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
+| `recallmem brief [--cwd DIR] [--seed]` | Prints the project brief. `--seed` builds and saves a first brief from the last 10 session summaries (one LLM call). |
+| `recallmem doctor [--cwd DIR] [--no-llm]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. One line per check; exits 1 if a check fails. `--no-llm` skips the LLM request. |
 
 A session is saved once. Its id goes into `~/.local/state/recallmem/done.json`. If the LLM or engram fails,
 the session is not marked, so a later run can try again. Each summary is saved under the topic key

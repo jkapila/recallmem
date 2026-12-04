@@ -91,10 +91,14 @@ func buildInject(eng *engram, cwd string) (string, error) {
 	return renderInject(obs), nil
 }
 
-// renderInject builds "Last session" from the newest session summary, then
-// "Recent memory" from the newest observation titles other than session summaries.
+// renderInject builds "Project brief" first, then "Last session" from the newest
+// session summary, then "Recent memory" from the newest observation titles
+// other than summaries and the brief. Over budget, recent titles go first.
 func renderInject(obs []observation) string {
 	var lines []string
+	if b := newestBrief(obs); b != "" {
+		lines = append(lines, "## Project brief", truncateBytes(b, briefBytes), "")
+	}
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
 			continue
@@ -117,7 +121,8 @@ func renderInject(obs []observation) string {
 			break
 		}
 		// Summary titles are generic ("Session summary: <project>"); the newest one is shown above.
-		if o.Type == sessionSummaryType {
+		// The brief is shown above too.
+		if o.Type == sessionSummaryType || o.Type == briefType {
 			continue
 		}
 		recent = append(recent, memoryLine(o))
@@ -179,7 +184,8 @@ func capLines(lines []string, limit int) string {
 	for len(lines) > 0 && size(lines) > limit {
 		lines = lines[:len(lines)-1]
 	}
-	for len(lines) > 0 && lines[len(lines)-1] == "" {
+	// A heading whose body was cut is dropped with it.
+	for len(lines) > 0 && (lines[len(lines)-1] == "" || strings.HasPrefix(lines[len(lines)-1], "#")) {
 		lines = lines[:len(lines)-1]
 	}
 	if len(lines) == 0 {
