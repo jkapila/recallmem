@@ -21,6 +21,8 @@ const (
 const briefPrompt = `You maintain the PROJECT BRIEF: a short, always-current note for the next coding agent on this project.
 You get the current brief (it may be empty) and input about new work. Merge the new input into the brief.
 Keep what is still true. Drop stale items. Record each decision with the reason for it.
+The input may tag items: [decision] items go under Decisions, [gotcha] items go under Pitfalls,
+and open [discovery] items and ideas go under Open ideas. Drop the tags in the brief.
 Use exactly these sections, in this order, and nothing else:
 
 ## Overall goal

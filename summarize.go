@@ -19,22 +19,26 @@ Use exactly these headings, in this order, and nothing else:
 ## Goal
 One sentence: what was being built or fixed.
 
-## Instructions
-Constraints and preferences the user stated that a future agent must keep. Write "None" if there are none.
+## Investigated
+Bullet list of what was looked at or tried, and what it showed.
 
-## Discoveries
-Bullet list of technical findings, gotchas and decisions.
+## Learned
+Bullet list of facts about the code or the project that a future agent must know.
 
 ## Accomplished
 Bullet list of what was completed, with the key details.
 
-## Next Steps
+## Next steps
 Bullet list of what remains.
 
-## Relevant Files
+## Relevant files
 Bullet list of file paths mentioned in the session.
 
-Keep the whole note under 300 words. Do not invent facts that are not in the transcript.`
+Tag a notable item by putting one of these at the start of its bullet: [decision], [gotcha], [bugfix] or [discovery].
+Use a tag only when the item fits it, and only for items that matter later. Write "None" for a section with nothing to say.
+
+Keep the whole note under 300 words. Do not invent facts that are not in the transcript.
+`
 
 // errSkip means the session is left unsummarized on purpose. It is not marked
 // done, so it can be summarized later.

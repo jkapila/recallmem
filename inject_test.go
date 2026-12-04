@@ -43,6 +43,12 @@ func TestSummarySections(t *testing.T) {
 			wantNext: "",
 		},
 		{
+			name:     "fixed sections from the current prompt",
+			content:  "## Goal\nShip retry.\n## Investigated\n- read x\n## Learned\n- [gotcha] y\n## Accomplished\n- done\n## Next steps\n- write tests\n## Relevant files\n- a.go\n",
+			wantGoal: "Ship retry.",
+			wantNext: "- write tests",
+		},
+		{
 			name:     "empty section body",
 			content:  "## Goal\n\n## Next steps\nDo the thing\n",
 			wantGoal: "",

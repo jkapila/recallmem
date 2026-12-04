@@ -319,3 +319,48 @@ func closedURL(t *testing.T) string {
 	srv.Close()
 	return u
 }
+
+func TestSummaryPromptAsksForFixedSectionsAndTags(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nShip retry.\n## Investigated\n- read retry.go\n## Learned\n- [gotcha] timeouts are 3 s\n## Next steps\n- write tests\n")
+	isolateEnv(t, srv.URL, srv.URL)
+	runSummarize(t, "s-1", claudeTranscript(t, "add retry"))
+
+	fake.mu.Lock()
+	body := fake.llmBody
+	fake.mu.Unlock()
+	for _, want := range []string{"## Goal", "## Investigated", "## Learned", "## Accomplished", "## Next steps", "## Relevant files",
+		"[decision]", "[gotcha]", "[bugfix]", "[discovery]"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("summary request lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "## Instructions") {
+		t.Errorf("summary request still asks for the old Instructions section")
+	}
+	// The saved summary is what inject reads, so the new sections must still give Goal and Next steps.
+	obs := observationsOfType(fake, sessionSummaryType)
+	if len(obs) != 1 {
+		t.Fatalf("summaries saved = %d", len(obs))
+	}
+	goal, next := summarySections(obs[0]["content"].(string))
+	if goal != "Ship retry." || next != "- write tests" {
+		t.Fatalf("goal=%q next=%q", goal, next)
+	}
+}
+
+func TestBriefPromptMapsTags(t *testing.T) {
+	fake, srv := newFakeServers(t, "## Goal\nx\n")
+	isolateEnv(t, srv.URL, srv.URL)
+	runSummarize(t, "s-1", claudeTranscript(t, "prompt"))
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.briefBodies) != 1 {
+		t.Fatalf("brief calls = %d", len(fake.briefBodies))
+	}
+	for _, want := range []string{"[decision] items go under Decisions", "[gotcha] items go under Pitfalls", "[discovery] items and ideas go under Open ideas"} {
+		if !strings.Contains(fake.briefBodies[0], want) {
+			t.Errorf("brief request lacks %q", want)
+		}
+	}
+}
