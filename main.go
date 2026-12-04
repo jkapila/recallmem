@@ -60,6 +60,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdRetry(args[1:], stdout, stderr)
 	case "sweep":
 		return cmdSweep(args[1:], stderr)
+	case "starter-run":
+		return cmdStarterRun(args[1:], stderr)
 	case "hooks":
 		return cmdHooks(args[1:], stdout, stderr)
 	}
