@@ -107,6 +107,10 @@ func firstRunAllowed(project, host string) string {
 	return fmt.Sprintf("## RecallMem\nNo memory for project %s yet. This session will be summarized when it ends, and the summary goes to %s with redaction.\n", project, host)
 }
 
+func firstRunAuto(project, host string) string {
+	return fmt.Sprintf("## RecallMem\nNo memory for project %s yet. RecallMem allowed it automatically (privacy.auto_allow_new), so summaries go to %s with redaction. To undo: `recallmem deny %s`, and remove %s from privacy.remote_projects in config.toml.\n", project, host, project, project)
+}
+
 func firstRunAsk(project, host string) string {
 	return fmt.Sprintf("## RecallMem\nNo memory for project %s yet. Ask the user once, in plain words: allow RecallMem to send redacted summaries of this project's sessions to %s? If yes, the user runs `recallmem allow %s`; if no, `recallmem deny %s`. Until then, sessions in this project are not summarized.\n", project, host, project, project)
 }
@@ -133,6 +137,8 @@ func firstRunText(project, cwd string, cfg Config, mode firstRunMode, logw io.Wr
 		text = firstRunLocal(project)
 	case slices.Contains(cfg.RemoteProjects, project):
 		text = firstRunAllowed(project, host)
+	case cfg.AutoAllowNew && autoAllow(project, mode, logw):
+		text = firstRunAuto(project, host)
 	default:
 		text = firstRunAsk(project, host)
 		if mode == firstRunAct {
@@ -146,4 +152,17 @@ func firstRunText(project, cwd string, cfg Config, mode firstRunMode, logw io.Wr
 		launchStarter(project, cwd, m[project], logw)
 	}
 	return text, nil
+}
+
+// autoAllow lists a new project under privacy.auto_allow_new. A preview only says so. If the
+// config edit fails, the caller asks the user instead.
+func autoAllow(project string, mode firstRunMode, logw io.Writer) bool {
+	if mode == firstRunPreview {
+		return true
+	}
+	if _, err := allowInConfig(project); err != nil {
+		fmt.Fprintf(logw, "recallmem inject: privacy.auto_allow_new could not list %s: %v; asking instead\n", project, err)
+		return false
+	}
+	return true
 }

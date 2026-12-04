@@ -42,4 +42,5 @@
 
 # [privacy]
 # remote_projects = ["mltreelib"]               # engram projects allowed to send transcripts to a remote base_url; empty = none
+# auto_allow_new  = false                       # true lists a new project without asking; this weakens the privacy gate
 # redact          = true                        # mask secrets and PII before the LLM call; always on for a remote base_url

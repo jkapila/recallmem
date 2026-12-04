@@ -28,6 +28,7 @@ type Config struct {
 
 	RemoteProjects []string // engram projects allowed to send transcripts to a remote base_url
 	Redact         bool     // mask secrets and PII; always on for a remote base_url
+	AutoAllowNew   bool     // allow a new project without asking; weakens the privacy gate
 
 	BriefSeedCount int // session summaries that brief --seed reads
 
@@ -269,6 +270,13 @@ func loadConfig() (Config, error) {
 			return cfg, fmt.Errorf("%s: privacy.remote_projects: %w", path, err)
 		}
 		cfg.RemoteProjects = list
+	}
+	if v, ok := tbl["privacy"]["auto_allow_new"]; ok {
+		b, err := parseBool(v)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: privacy.auto_allow_new must be true or false", path)
+		}
+		cfg.AutoAllowNew = b
 	}
 	if v, ok := tbl["privacy"]["redact"]; ok {
 		switch v {

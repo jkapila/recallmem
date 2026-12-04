@@ -21,6 +21,8 @@ const usage = `usage:
   recallmem retry [--project P] [--dry-run]  (runs again the sessions whose last attempt failed)
   recallmem sweep --agent antigravity --cwd DIR  (internal: summarizes finished Antigravity conversations; started by inject)
   recallmem starter-run --project P --cwd DIR   (internal: builds a first brief from the repo docs; started by inject)
+  recallmem allow P [--dry-run]           (lists project P in privacy.remote_projects, so its summaries may go to a remote endpoint)
+  recallmem deny P [--dry-run]            (records that P is refused; RecallMem does not ask again; the config is unchanged)
   recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]  (registers the SessionStart/SessionEnd hooks)
 `
 
@@ -62,6 +64,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdSweep(args[1:], stderr)
 	case "starter-run":
 		return cmdStarterRun(args[1:], stderr)
+	case "allow":
+		return cmdAllow(args[1:], stdout, stderr)
+	case "deny":
+		return cmdDeny(args[1:], stdout, stderr)
 	case "hooks":
 		return cmdHooks(args[1:], stdout, stderr)
 	}
