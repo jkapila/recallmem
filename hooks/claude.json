@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "recallmem inject --agent claude" } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "recallmem summarize --agent claude" } ] }
+    ]
+  }
+}
