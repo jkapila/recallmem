@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,8 +21,10 @@ const (
 	briefType = "project_brief"
 )
 
-const briefPromptTemplate = `You maintain the PROJECT BRIEF: a short, always-current note for the next coding agent on this project.
-You get the current brief (it may be empty) and input about new work. Merge the new input into the brief.
+const briefPromptTemplate = `You maintain the PROJECT BRIEF for the project "{PROJECT}": a short, always-current note for the next coding agent on this project.
+You get the current brief (it may be empty) and session summaries of recent work. Merge them into the brief.
+Session summaries are NEWEST FIRST, each headed with its date. A newer fact supersedes an older one. Anything a newer
+summary resolved must be dropped or moved to Decisions, never listed as pending.
 Keep what is still true. Drop stale items. Record each decision with the reason for it.
 The input may tag items: [decision] items go under Decisions, [gotcha] items go under Pitfalls,
 and open [discovery] items and ideas go under Open ideas. Drop the tags in the brief.
@@ -31,7 +34,7 @@ Use exactly these markdown headings, in this order, and nothing else: ## Overall
 No title line, no word or byte counts.
 
 ## Overall goal
-One or two sentences.
+One or two sentences on what the project itself is for and is building toward. It is not the current task, and it is not writing a brief.
 
 ## Current state
 Bullet list of what works and what is in progress.
@@ -45,7 +48,9 @@ Bullet list of ideas not yet decided.
 ## Pitfalls
 Bullet list of gotchas to avoid.
 
-Keep the whole brief under 250 words, and under {BRIEF_BYTES} bytes. Do not invent facts that are not in the input.`
+Write no ids, hashes, review or lineage tokens, and no commit SHAs longer than 7 characters.
+At most 5 bullets per section, one line each.
+Keep the whole brief under 250 words, and about {BRIEF_BYTES} bytes. Do not invent facts that are not in the input.`
 
 // briefSessionID is the engram session that brief observations are written under.
 // The brief belongs to the project, not to one session.
@@ -101,19 +106,27 @@ func readLocalBrief(project string) (string, error) {
 	return strings.TrimSpace(string(data)), err
 }
 
-// briefPrompt is the brief system prompt with the byte limit from the config.
-func briefPrompt(cfg Config) string {
-	p := strings.ReplaceAll(briefPromptTemplate, "{BRIEF_BYTES}", strconv.Itoa(cfg.Inject.BriefBytes))
+// briefPrompt is the brief system prompt for project, with the byte limit from the config.
+func briefPrompt(cfg Config, project string) string {
+	p := strings.ReplaceAll(briefPromptTemplate, "{PROJECT}", project)
+	p = strings.ReplaceAll(p, "{BRIEF_BYTES}", strconv.Itoa(cfg.Inject.BriefBytes))
 	return strings.ReplaceAll(p, "{TODAY}", now().Format("2006-01-02"))
 }
 
-// cleanBrief caps a brief at inject.brief_bytes, cutting at a line boundary.
-// The sections are checked by sectionReply.
+// hexRun matches a run of hex digits: an id, a hash or a SHA.
+var hexRun = regexp.MustCompile(`[0-9a-fA-F]{13,}`)
+
+// shortenHex cuts each hex run longer than 12 characters to its first 7 and "…".
+func shortenHex(s string) string {
+	return hexRun.ReplaceAllStringFunc(s, func(h string) string { return h[:7] + "…" })
+}
+
+// cleanBrief shortens hex runs and caps a brief at inject.brief_bytes, cutting at a
+// line boundary. The sections are checked by sectionReply.
 func cleanBrief(reply string, cfg Config) (string, error) {
-	briefBytes := cfg.Inject.BriefBytes
-	s := strings.TrimSpace(reply)
-	if len(s) > briefBytes {
-		s = truncateBytes(s, briefBytes)
+	s := shortenHex(strings.TrimSpace(reply))
+	if limit := cfg.Inject.BriefBytes; len(s) > limit {
+		s = truncateBytes(s, limit)
 		if i := strings.LastIndex(s, "\n"); i > 0 {
 			s = s[:i]
 		}
@@ -173,7 +186,7 @@ func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, inpu
 		return "", err
 	}
 	fmt.Fprintf(logw, "recallmem: project %s brief input redacted: %s\n", project, hitSummary(hits))
-	reply, err := sectionReply(ctx, cfg, briefSet, briefPrompt(cfg), text, cfg.BriefMaxOutputTokens, logw)
+	reply, err := sectionReply(ctx, cfg, briefSet, briefPrompt(cfg, project), text, cfg.BriefMaxOutputTokens, logw)
 	if err != nil {
 		return "", err
 	}
@@ -197,8 +210,17 @@ func updateBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, sum
 	if old == "" {
 		old = "(none)"
 	}
-	_, err = writeBrief(ctx, cfg, eng, project, cwd, "CURRENT BRIEF:\n"+old+"\n\nNEW SESSION SUMMARY:\n"+summary, logw)
+	input := "CURRENT BRIEF:\n" + old + "\n\nNEW SESSION SUMMARY (newest, " + now().Format("2006-01-02") + "):\n" + summary
+	_, err = writeBrief(ctx, cfg, eng, project, cwd, input, logw)
 	return err
+}
+
+// dateOf is the YYYY-MM-DD part of an observation's created_at, or "unknown date".
+func dateOf(o observation) string {
+	if len(o.CreatedAt) >= 10 {
+		return o.CreatedAt[:10]
+	}
+	return "unknown date"
 }
 
 // seedBrief builds a first brief from the newest session summaries in one LLM call.
@@ -227,7 +249,7 @@ func seedInput(eng *engram, project string, cfg Config, count int, logw io.Write
 	}
 	var b strings.Builder
 	b.WriteString("CURRENT BRIEF:\n" + cur + "\n\nSESSION SUMMARIES, newest first:\n")
-	budget := cfg.MaxInputTokens*4 - utf8.RuneCountInString(briefPrompt(cfg))
+	budget := cfg.MaxInputTokens*4 - utf8.RuneCountInString(briefPrompt(cfg, project))
 	total, n := 0, 0
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
@@ -237,7 +259,7 @@ func seedInput(eng *engram, project string, cfg Config, count int, logw io.Write
 		if n == count {
 			continue
 		}
-		entry := fmt.Sprintf("\n--- session summary %d ---\n%s\n", n+1, o.Content)
+		entry := fmt.Sprintf("\n--- session summary %d (%s) ---\n%s\n", n+1, dateOf(o), o.Content)
 		if utf8.RuneCountInString(b.String())+utf8.RuneCountInString(entry) > budget {
 			continue // over budget: this and every older summary are left out
 		}

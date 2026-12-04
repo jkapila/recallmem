@@ -117,7 +117,7 @@ func TestSectionReplyRetriesOnceWithSkeleton(t *testing.T) {
 func TestSectionReplyTwoBadRepliesSavesNothingAndWritesFile(t *testing.T) {
 	s, cfg := newSeqServer(t, "just prose", "still prose")
 	var logw bytes.Buffer
-	_, err := sectionReply(t.Context(), cfg, briefSet, briefPrompt(cfg), "CURRENT BRIEF:\n(none)\n", 100, &logw)
+	_, err := sectionReply(t.Context(), cfg, briefSet, briefPrompt(cfg, "demo"), "CURRENT BRIEF:\n(none)\n", 100, &logw)
 	if err == nil {
 		t.Fatal("two bad replies must fail")
 	}

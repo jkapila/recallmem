@@ -91,7 +91,7 @@ func TestFadeMarkersStrippedInInject(t *testing.T) {
 
 func TestFadeBriefPromptAsksForMarkers(t *testing.T) {
 	fixedNow(t)
-	p := briefPrompt(defaultConfig())
+	p := briefPrompt(defaultConfig(), "demo")
 	if !strings.Contains(p, "(seen 2026-12-04)") || strings.Contains(p, "{TODAY}") {
 		t.Fatalf("prompt lacks today's marker: %s", p)
 	}

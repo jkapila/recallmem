@@ -352,3 +352,62 @@ func TestInjectUsesLocalBriefWhenEngramHasNone(t *testing.T) {
 		t.Fatalf("show lacks the local brief first: %q", out.String())
 	}
 }
+
+// systemContent returns the system message of a recorded chat request.
+func systemContent(t *testing.T, body string) string {
+	t.Helper()
+	var req struct {
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Messages) < 2 {
+		t.Fatalf("not a chat request: %v %s", err, body)
+	}
+	return req.Messages[0].Content
+}
+
+func TestSeedPromptNamesProjectAndListsNewestFirstWithDates(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	dates := []string{"2026-12-04", "2026-12-02", "2026-11-28"} // engram serves newest first
+	for i, d := range dates {
+		fake.recent = append(fake.recent, map[string]any{"type": sessionSummaryType, "title": "Session summary", "created_at": d + " 09:00:00",
+			"content": fmt.Sprintf("## Goal\nGoal from %s\n", d), "session_id": fmt.Sprintf("s-%d", i)})
+	}
+	isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"brief", "--seed", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("brief --seed = %d, stderr=%s", code, errOut.String())
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	body := fake.briefBodies[0]
+	if sys := systemContent(t, body); !strings.Contains(sys, `project "demo"`) || !strings.Contains(sys, "NEWEST FIRST") {
+		t.Fatalf("system prompt lacks the project name or the newest-first rule")
+	}
+	input := userContent(t, body)
+	last := -1
+	for _, d := range dates {
+		at := strings.Index(input, "Goal from "+d)
+		head := strings.Index(input, "("+d+")")
+		if at < 0 || head < 0 || head > at || at < last {
+			t.Fatalf("summary %s is missing, undated, or out of order in:\n%s", d, input)
+		}
+		last = at
+	}
+}
+
+func TestCleanBriefShortensHex(t *testing.T) {
+	reply := "## Overall goal\nLineage review-f2f49d5fca19eec7 at sha256:e9a0ace66e47f14d3b39d5e914508a1767f66d5657727719034b951610151e2e, commit 78cb3f3 kept.\n"
+	got, err := cleanBrief(reply, defaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "e9a0ace66e47") || strings.Contains(got, "f2f49d5fca19eec7") {
+		t.Fatalf("long hex left in brief: %q", got)
+	}
+	if !strings.Contains(got, "e9a0ace…") || !strings.Contains(got, "f2f49d5…") || !strings.Contains(got, "78cb3f3 kept") {
+		t.Fatalf("hex shortening wrong: %q", got)
+	}
+}
