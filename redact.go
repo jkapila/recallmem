@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Redaction runs on transcript text before it is trimmed and sent to the
@@ -83,30 +84,64 @@ var (
 
 // redact masks secrets and PII in text. hits has one rule name per masked match.
 func redact(text string) (out string, hits []string) {
-	for _, e := range loadEnvSecrets() {
-		if n := strings.Count(text, e.value); n > 0 {
-			text = strings.ReplaceAll(text, e.value, "[REDACTED:"+e.name+"]")
-			for i := 0; i < n; i++ {
-				hits = append(hits, "env:"+e.name)
-			}
+	return redactNoted(text, nil)
+}
+
+// noteFunc receives each match with the 20 characters of text before and after it.
+// The match itself is not passed, so callers never see the value.
+type noteFunc func(rule, before, after string)
+
+// redactNoted is redact, and calls note (when not nil) for each match before it is masked.
+func redactNoted(text string, note noteFunc) (out string, hits []string) {
+	report := func(rule string, start, end int) {
+		hits = append(hits, rule)
+		if note != nil {
+			before, after := around(text, start, end)
+			note(rule, before, after)
 		}
 	}
-	for _, r := range patternRules {
-		if n := len(r.re.FindAllStringIndex(text, -1)); n > 0 {
-			text = r.re.ReplaceAllString(text, r.repl)
-			for i := 0; i < n; i++ {
-				hits = append(hits, r.name)
+	for _, e := range loadEnvSecrets() {
+		for pos := 0; ; {
+			i := strings.Index(text[pos:], e.value)
+			if i < 0 {
+				break
 			}
+			report("env:"+e.name, pos+i, pos+i+len(e.value))
+			pos += i + len(e.value)
+		}
+		text = strings.ReplaceAll(text, e.value, "[REDACTED:"+e.name+"]")
+	}
+	for _, r := range patternRules {
+		for _, m := range r.re.FindAllStringIndex(text, -1) {
+			report(r.name, m[0], m[1])
+		}
+		text = r.re.ReplaceAllString(text, r.repl)
+	}
+	for _, m := range tokenRe.FindAllStringIndex(text, -1) {
+		if highEntropy(text[m[0]:m[1]]) {
+			report("entropy", m[0], m[1])
 		}
 	}
 	text = tokenRe.ReplaceAllStringFunc(text, func(tok string) string {
 		if !highEntropy(tok) {
 			return tok
 		}
-		hits = append(hits, "entropy")
 		return "[REDACTED:entropy]"
 	})
 	return text, hits
+}
+
+// around returns up to 20 characters before text[start:end] and after it, cut on rune boundaries.
+func around(text string, start, end int) (string, string) {
+	lo := max(start-20, 0)
+	for lo < start && !utf8.RuneStart(text[lo]) {
+		lo++
+	}
+	hi := min(end+20, len(text))
+	for hi > end && hi < len(text) && !utf8.RuneStart(text[hi]) {
+		hi--
+	}
+	return text[lo:start], text[end:hi]
 }
 
 // highEntropy reports whether a token looks like a random secret. Plain words

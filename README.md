@@ -143,6 +143,7 @@ in one LLM call and saves the result.
 | `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
 | `recallmem brief [--cwd DIR] [--seed]` | Prints the project brief. `--seed` builds and saves a first brief from the last 10 session summaries (one LLM call). |
 | `recallmem doctor [--cwd DIR] [--no-llm]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. One line per check; exits 1 if a check fails. `--no-llm` skips the LLM request. |
+| `recallmem redact-check [--cwd DIR] [--file PATH]` | Runs redaction over the brief seed input for the project (or over a file) and prints the rule counts and, for each match, 20 characters of context with the match shown as `<rule>`. Never prints a value. For finding false positives. |
 
 A session is saved once. Its id goes into `~/.local/state/recallmem/done.json`. If the LLM or engram fails,
 the session is not marked, so a later run can try again. Each summary is saved under the topic key

@@ -15,6 +15,7 @@ const usage = `usage:
   recallmem summarize-run ...                 (internal: run detached by summarize)
   recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
   recallmem brief     [--cwd DIR] [--seed]    (prints the project brief; --seed builds one from past summaries)
+  recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
 `
 
 func main() {
@@ -43,6 +44,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdBrief(args[1:], stdout, stderr)
 	case "doctor":
 		return cmdDoctor(args[1:], stdout, stderr)
+	case "redact-check":
+		return cmdRedactCheck(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2

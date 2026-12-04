@@ -198,6 +198,15 @@ func updateBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, sum
 
 // seedBrief builds a first brief from the newest session summaries in one LLM call.
 func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string, logw io.Writer) (string, error) {
+	input, err := seedInput(eng, project)
+	if err != nil {
+		return "", err
+	}
+	return writeBrief(ctx, cfg, eng, project, cwd, input, logw)
+}
+
+// seedInput is the text that brief --seed sends: the current brief and the newest session summaries.
+func seedInput(eng *engram, project string) (string, error) {
 	obs, err := eng.recentObservations(project, recentFetchLimit)
 	if err != nil {
 		return "", err
@@ -225,7 +234,7 @@ func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string
 	if n == 0 {
 		return "", fmt.Errorf("no session summaries for project %s", project)
 	}
-	return writeBrief(ctx, cfg, eng, project, cwd, b.String(), logw)
+	return b.String(), nil
 }
 
 // cmdBrief prints the project brief, or with --seed builds and saves a first one.
