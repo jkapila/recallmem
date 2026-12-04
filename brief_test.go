@@ -195,7 +195,7 @@ func TestBriefPrintsCurrent(t *testing.T) {
 	}
 }
 
-func TestBriefSeedUsesTenNewestSummaries(t *testing.T) {
+func TestBriefSeedUsesConfiguredCount(t *testing.T) {
 	fake, srv := newFakeServers(t, "")
 	for i := 1; i <= 12; i++ {
 		fake.recent = append(fake.recent, map[string]any{"type": sessionSummaryType, "title": "Session summary",
@@ -204,7 +204,7 @@ func TestBriefSeedUsesTenNewestSummaries(t *testing.T) {
 	isolateEnv(t, srv.URL, srv.URL)
 
 	var out, errOut bytes.Buffer
-	if code := run([]string{"brief", "--seed", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := run([]string{"brief", "--seed", "--count", "5", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("brief --seed = %d, stderr=%s", code, errOut.String())
 	}
 	fake.mu.Lock()
@@ -215,7 +215,7 @@ func TestBriefSeedUsesTenNewestSummaries(t *testing.T) {
 	fake.mu.Unlock()
 	for i := 1; i <= 12; i++ {
 		has := strings.Contains(input, fmt.Sprintf("Goal %d\n", i))
-		if want := i <= briefSeedCount; has != want {
+		if want := i <= 5; has != want {
 			t.Errorf("summary %d in seed input = %v, want %v", i, has, want)
 		}
 	}

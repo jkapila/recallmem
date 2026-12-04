@@ -28,6 +28,8 @@ type Config struct {
 	RemoteProjects []string // engram projects allowed to send transcripts to a remote base_url
 	Redact         bool     // mask secrets and PII; always on for a remote base_url
 
+	BriefSeedCount int // session summaries that brief --seed reads
+
 	Checkpoint CheckpointConfig
 	Inject     InjectConfig
 	Fade       FadeConfig
@@ -117,6 +119,7 @@ func defaultConfig() Config {
 		MaxOutputTokens:      2000,
 		BriefMaxOutputTokens: 1000,
 		Redact:               true,
+		BriefSeedCount:       20,
 		Checkpoint:           CheckpointConfig{EveryTools: 40, EveryMinutes: 20, MinNewTokens: 1500, Enabled: true},
 		Inject:               InjectConfig{MaxBytes: 6000, BriefBytes: 1500, RecentTitles: 15},
 		Fade:                 FadeConfig{RecentMaxAgeDays: 30, BriefFadeDays: 45, BriefKeep: []string{"Overall goal", "Decisions"}},
@@ -139,6 +142,7 @@ func positiveInts(cfg *Config) map[string]*int {
 		"inject.recent_titles":        &cfg.Inject.RecentTitles,
 		"fade.recent_max_age_days":    &cfg.Fade.RecentMaxAgeDays,
 		"fade.brief_fade_days":        &cfg.Fade.BriefFadeDays,
+		"brief.seed_count":            &cfg.BriefSeedCount,
 	}
 }
 

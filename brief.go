@@ -13,11 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
-	briefType      = "project_brief"
-	briefSeedCount = 10 // session summaries that `brief --seed` reads
+	briefType = "project_brief"
 )
 
 const briefPromptTemplate = `You maintain the PROJECT BRIEF: a short, always-current note for the next coding agent on this project.
@@ -202,16 +202,18 @@ func updateBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, sum
 }
 
 // seedBrief builds a first brief from the newest session summaries in one LLM call.
-func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string, logw io.Writer) (string, error) {
-	input, err := seedInput(eng, project)
+func seedBrief(ctx context.Context, cfg Config, eng *engram, project, cwd string, count int, logw io.Writer) (string, error) {
+	input, err := seedInput(eng, project, cfg, count, logw)
 	if err != nil {
 		return "", err
 	}
 	return writeBrief(ctx, cfg, eng, project, cwd, input, logw)
 }
 
-// seedInput is the text that brief --seed sends: the current brief and the newest session summaries.
-func seedInput(eng *engram, project string) (string, error) {
+// seedInput is the text that brief --seed sends: the current brief and the newest
+// count session summaries. When the input would go over llm.max_input_tokens, the
+// oldest summaries are left out, and the log says how many were used.
+func seedInput(eng *engram, project string, cfg Config, count int, logw io.Writer) (string, error) {
 	obs, err := eng.recentObservations(project, recentFetchLimit)
 	if err != nil {
 		return "", err
@@ -225,19 +227,30 @@ func seedInput(eng *engram, project string) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString("CURRENT BRIEF:\n" + cur + "\n\nSESSION SUMMARIES, newest first:\n")
-	n := 0
+	budget := cfg.MaxInputTokens*4 - utf8.RuneCountInString(briefPrompt(cfg))
+	total, n := 0, 0
 	for _, o := range obs {
 		if o.Type != sessionSummaryType {
 			continue
 		}
-		n++
-		fmt.Fprintf(&b, "\n--- session summary %d ---\n%s\n", n, o.Content)
-		if n == briefSeedCount {
-			break
+		total++
+		if n == count {
+			continue
 		}
+		entry := fmt.Sprintf("\n--- session summary %d ---\n%s\n", n+1, o.Content)
+		if utf8.RuneCountInString(b.String())+utf8.RuneCountInString(entry) > budget {
+			continue // over budget: this and every older summary are left out
+		}
+		n++
+		b.WriteString(entry)
 	}
 	if n == 0 {
-		return "", fmt.Errorf("no session summaries for project %s", project)
+		return "", fmt.Errorf("no session summaries for project %s fit in llm.max_input_tokens", project)
+	}
+	if n < total && n < count {
+		fmt.Fprintf(logw, "recallmem: brief seed used %d of the newest %d summaries; the oldest were over llm.max_input_tokens\n", n, total)
+	} else {
+		fmt.Fprintf(logw, "recallmem: brief seed used %d session summaries\n", n)
 	}
 	return b.String(), nil
 }
@@ -248,6 +261,7 @@ func cmdBrief(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cwd := fs.String("cwd", "", "directory whose project to use (default: current directory)")
 	seed := fs.Bool("seed", false, "build a brief from the last session summaries and save it")
+	count := fs.Int("count", 0, "with --seed: how many session summaries to read (default brief.seed_count)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -289,7 +303,14 @@ func cmdBrief(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	b, err := seedBrief(ctx, cfg, eng, project, *cwd, stderr)
+	if *count < 0 {
+		fmt.Fprintln(stderr, "recallmem brief: --count must be positive")
+		return 2
+	}
+	if *count == 0 {
+		*count = cfg.BriefSeedCount
+	}
+	b, err := seedBrief(ctx, cfg, eng, project, *cwd, *count, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem brief --seed:", err)
 		return 1
