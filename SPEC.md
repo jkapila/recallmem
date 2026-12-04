@@ -76,12 +76,14 @@ Goal, Instructions, Discoveries, Accomplished, Next steps, Relevant files. One m
 1. **Summarize + inject** for Claude Code and Codex. Config, OpenAI-compatible client, engram writer, state file, `recallmem install <agent>`.
 2. **Antigravity + omp.** Session-start sweep for Antigravity (read its SQLite), TS extension for omp. Remove the gentle-ai-engram and agentmemory hooks they replace.
 3. **Code map** (the graphify part). A fast local index of symbols and references so agents search less. Inject only a short map of the files touched recently; answer the rest on demand through a CLI or MCP tool.
-4. **Optional graph** over memories and code, only if phase 3 shows the need.
+4. **Subscription-backed summarizer.** A `cli` provider that runs an installed agent headless with the user's own subscription: `claude -p --model haiku`, `codex exec`, and `agy` if it has a headless mode. Must set a guard env var (`RECALLMEM_INNER=1`) so the inner session's own hooks do not recurse, and must respect each tool's rate limits and terms.
+5. **Optional graph** over memories and code, only if phase 3 shows the need.
 
 ### Phase 3 open question: parsing without breaking "one portable binary"
 
 - go-tree-sitter needs cgo, which makes cross-platform release builds harder.
 - Options to evaluate: a pure-Go tree-sitter port, Go's own `go/ast` plus per-language grammars, or a ctags-style fast symbol pass first, with full AST later.
+- If pure Go falls short: ship a Rust helper binary (tree-sitter in Rust, or ast-grep, MIT) that the Go binary calls. Two static binaries, each built without cgo pain.
 - Compare against tools already in use (graphify, code-review-graph) on speed and token cost before building.
 
 ## Open questions
