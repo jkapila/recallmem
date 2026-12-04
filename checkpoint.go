@@ -175,6 +175,21 @@ func readSince(path string, offset int64, final bool) ([]byte, int64, error) {
 	return data, int64(len(data)), nil
 }
 
+// fitOffset returns offset, or 0 when the transcript is now shorter than it. Antigravity
+// can rewrite transcript.jsonl smaller, so a saved offset may point past the end. The
+// file is then read from the start, and the log says so.
+func fitOffset(path string, offset int64, id string, logw io.Writer) (int64, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, fmt.Errorf("transcript: %w", err)
+	}
+	if offset > fi.Size() {
+		fmt.Fprintf(logw, "recallmem: session %s: transcript shrank, re-reading from start (saved offset %d, file %d bytes)\n", id, offset, fi.Size())
+		return 0, nil
+	}
+	return offset, nil
+}
+
 // countTools counts the tool calls in transcript lines: Claude's tool_use blocks in
 // assistant messages, and Codex's function_call and custom_tool_call items.
 func countTools(agent string, data []byte) int {
@@ -266,7 +281,7 @@ func cmdCheckpoint(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	if !cfg.Checkpoint.Enabled {
 		return 0
 	}
-	if err := checkpointIfDue(cfg, *agent, h); err != nil {
+	if err := checkpointIfDueTo(cfg, *agent, h, stderr); err != nil {
 		fmt.Fprintln(stderr, "recallmem checkpoint:", err)
 	}
 	return 0
@@ -277,6 +292,11 @@ func cmdCheckpoint(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 // Otherwise it reads only the bytes after ScanOffset, adds them to the pending counters,
 // and starts summarize-run detached when a threshold is reached. No LLM call, no engram call.
 func checkpointIfDue(cfg Config, agent string, h hookInput) error {
+	return checkpointIfDueTo(cfg, agent, h, os.Stderr)
+}
+
+// checkpointIfDueTo is checkpointIfDue with a log writer for the shrink notice.
+func checkpointIfDueTo(cfg Config, agent string, h hookInput, logw io.Writer) error {
 	dir, err := sessionsDir()
 	if err != nil {
 		return err
@@ -300,7 +320,11 @@ func checkpointIfDue(cfg Config, agent string, h hookInput) error {
 		// First sighting: the minutes clock starts here. Saved so it survives the process.
 		st.Checkpointed = at.UTC().Format(time.RFC3339)
 	}
-	data, consumed, err := readSince(transcript, st.ScanOffset, false)
+	off, err := fitOffset(transcript, st.ScanOffset, h.SessionID, logw)
+	if err != nil {
+		return err
+	}
+	data, consumed, err := readSince(transcript, off, false)
 	if err != nil {
 		return err
 	}
@@ -309,7 +333,7 @@ func checkpointIfDue(cfg Config, agent string, h hookInput) error {
 		return err
 	}
 	turns, _ = hidePrivate(turns)
-	st.ScanOffset += consumed
+	st.ScanOffset = off + consumed
 	st.PendingTools += countTools(agent, data)
 	st.PendingTokens += estimateTokens(turns)
 	st.LastScan = at.UTC().Format(time.RFC3339Nano)
@@ -374,7 +398,11 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 	if err != nil {
 		return err
 	}
-	data, consumed, err := readSince(transcript, st.Offset, false)
+	off, err := fitOffset(transcript, st.Offset, h.SessionID, logw)
+	if err != nil {
+		return err
+	}
+	data, consumed, err := readSince(transcript, off, false)
 	if err != nil {
 		return err
 	}
@@ -386,7 +414,7 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 	if len(turns) == 0 {
 		// Nothing to say, so the offset moves on. This is not a failure.
 		return updateSession(dir, h.SessionID, func(s *sessionState) {
-			s.Offset += consumed
+			s.Offset = off + consumed
 			s.Checkpointed = now().UTC().Format(time.RFC3339)
 			s.PendingTools, s.PendingTokens = 0, 0
 		})
@@ -416,7 +444,7 @@ func runCheckpointSummary(ctx context.Context, cfg Config, eng *engram, statePat
 	}
 	fmt.Fprintf(logw, "recallmem: session %s checkpoint saved (%d bytes of transcript)\n", h.SessionID, consumed)
 	return updateSession(dir, h.SessionID, func(s *sessionState) {
-		s.Offset += consumed
+		s.Offset = off + consumed
 		s.Summary = summary
 		s.Checkpointed = now().UTC().Format(time.RFC3339)
 		s.PendingTools, s.PendingTokens = 0, 0

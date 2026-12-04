@@ -88,7 +88,11 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	var prev string
 	var offset int64
 	if st.Summary != "" && st.Offset > 0 {
-		prev, offset = st.Summary, st.Offset
+		off, err := fitOffset(transcript, st.Offset, h.SessionID, logw)
+		if err != nil {
+			return err
+		}
+		prev, offset = st.Summary, off
 		fmt.Fprintf(logw, "recallmem: session %s: merging the transcript after the last checkpoint\n", h.SessionID)
 	}
 	data, _, err := readSince(transcript, offset, true)
