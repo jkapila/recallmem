@@ -146,9 +146,9 @@ func TestAntigravityInjectPrintsJSONAndLaunchesSweep(t *testing.T) {
 	}
 }
 
+// With engram down there is nothing to say, so inject answers {}. (An empty engram is a new project and gets the first-session block.)
 func TestAntigravityInjectEmptyIsEmptyObject(t *testing.T) {
-	_, srv := newFakeServers(t, validSummary)
-	isolateEnv(t, srv.URL, srv.URL)
+	isolateEnv(t, closedURL(t), closedURL(t))
 	old := startSweep
 	startSweep = func([]string, string) error { return nil }
 	t.Cleanup(func() { startSweep = old })

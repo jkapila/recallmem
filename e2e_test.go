@@ -120,6 +120,8 @@ func isolateEnv(t *testing.T, llmURL, engramURL string) (statePath string) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	t.Setenv("RECALLMEM_INNER", "")
+	t.Setenv("RECALLMEM_CONFIG", "") // an override set in the shell must not reach the tests
+	t.Setenv("RECALLMEM_STATE", "")
 	t.Setenv("ENGRAM_URL", engramURL)
 	cfgPath := filepath.Join(dir, "config", "recallmem", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {

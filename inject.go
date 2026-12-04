@@ -36,8 +36,8 @@ func cmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 		return 0
 	}
-	cfg := loadConfigOrDefault(stderr, "recallmem inject")
-	out, _, err := buildInject(newEngram(3*time.Second), h.CWD, cfg)
+	cfg, mode := injectConfig(stderr, "recallmem inject")
+	out, _, err := buildInject(newEngram(3*time.Second), h.CWD, cfg, mode, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 	}
@@ -72,7 +72,7 @@ func cmdShow(args []string, stdout, stderr io.Writer) int {
 		*cwd = wd
 	}
 	cfg := loadConfigOrDefault(stderr, "recallmem show")
-	out, dropped, err := buildInject(newEngram(3*time.Second), *cwd, cfg)
+	out, dropped, err := buildInject(newEngram(3*time.Second), *cwd, cfg, firstRunPreview, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem show:", err)
 		return 1
@@ -91,8 +91,9 @@ func cmdShow(args []string, stdout, stderr io.Writer) int {
 }
 
 // buildInject asks engram for the project of cwd and renders the session-start
-// text. It also returns how many recent titles were cut to fit the budget.
-func buildInject(eng *engram, cwd string, cfg Config) (string, int, error) {
+// text. It also returns how many recent titles were cut to fit the budget. A project
+// with no observations and no local brief is new: it gets the first-session block.
+func buildInject(eng *engram, cwd string, cfg Config, mode firstRunMode, logw io.Writer) (string, int, error) {
 	project, err := eng.projectFor(cwd)
 	if err != nil {
 		return "", 0, err
@@ -103,12 +104,29 @@ func buildInject(eng *engram, cwd string, cfg Config) (string, int, error) {
 	}
 	// Engram may have lost the brief (it reads only its newest rows); the local copy fills in.
 	if newestBrief(obs) == "" {
-		if b, _ := readLocalBrief(project); b != "" {
-			obs = append([]observation{{Type: briefType, Content: b}}, obs...)
+		local, lerr := readLocalBrief(project)
+		if len(obs) == 0 && local == "" && lerr == nil && mode != firstRunOff {
+			text, err := firstRunText(project, cwd, cfg, mode, logw)
+			return text, 0, err
+		}
+		if local != "" {
+			obs = append([]observation{{Type: briefType, Content: local}}, obs...)
 		}
 	}
 	out, dropped := renderInject(obs, cfg)
 	return out, dropped, nil
+}
+
+// injectConfig loads the config for the inject hook. A broken config is reported and
+// the defaults are used, but the first-session block is off, since its wording depends on the config.
+func injectConfig(stderr io.Writer, who string) (Config, firstRunMode) {
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintln(stderr, who+": config:", err, "(using defaults)")
+		return defaultConfig(), firstRunOff
+	}
+	warnConfig(cfg, stderr)
+	return cfg, firstRunAct
 }
 
 // loadConfigOrDefault loads the config for a hook or a human command. A broken
