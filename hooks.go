@@ -53,6 +53,9 @@ func hookFile(agent string) (string, error) {
 	if agent == agentAntigravity {
 		return antigravityHookFile()
 	}
+	if agent == agentOMP || agent == agentPi {
+		return "", fmt.Errorf("%s has an extension, not a hooks file", agent)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -356,6 +359,9 @@ func cmdHooks(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem hooks:", err)
 		fmt.Fprintln(stderr, usageLine)
 		return 2
+	}
+	if *agent == agentOMP || *agent == agentPi {
+		return cmdExtensionHooks(action, *agent, *dry, stdout, stderr)
 	}
 	path, err := hookFile(*agent)
 	if err != nil {

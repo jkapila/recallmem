@@ -190,6 +190,10 @@ func checkPrivacy(r *doctorReport, cfg Config, project string, projectKnown bool
 // hooks are registered there.
 func checkHooks(r *doctorReport) {
 	for _, agent := range agentNames {
+		if agent == agentOMP || agent == agentPi {
+			checkExtension(r, agent)
+			continue
+		}
 		path, err := hookFile(agent)
 		if err != nil {
 			r.line("!", "hooks "+agent+": "+err.Error())
@@ -219,6 +223,29 @@ func checkHooks(r *doctorReport) {
 			r.line("!", fmt.Sprintf("hooks %s: not installed for %s in %s", agent, strings.Join(missing, ", "), path))
 		}
 	}
+}
+
+// checkExtension reports whether omp or pi has RecallMem's extension (and, for omp,
+// whether config.yml lists it).
+func checkExtension(r *doctorReport, agent string) {
+	t, err := extensionFor(agent)
+	if err != nil {
+		r.line("!", "hooks "+agent+": "+err.Error())
+		return
+	}
+	state, err := extensionFileState(t.file)
+	if err != nil || state != extSame {
+		r.line("!", fmt.Sprintf("hooks %s: extension not installed at %s", agent, t.file))
+		return
+	}
+	if agent == agentOMP {
+		data, err := os.ReadFile(t.config)
+		if _, changed, perr := editOmpConfig(string(data), t.entry, true); err != nil || perr != nil || changed {
+			r.line("!", fmt.Sprintf("hooks %s: extension file present but not listed in %s", agent, t.config))
+			return
+		}
+	}
+	r.line("✓", fmt.Sprintf("hooks %s: RecallMem extension installed at %s", agent, t.file))
 }
 
 // checkSweep shows when the Antigravity sweep last ran for this folder. It is only

@@ -36,10 +36,32 @@ func TestInitAntigravityInstallsAndIsIdempotent(t *testing.T) {
 	}
 }
 
-// init accepts the omp and pi agents too once their installers exist; antigravity is checked here.
+// An agent name that is not known is refused before anything is written.
 func TestInitRejectsUnknownAgent(t *testing.T) {
 	initEnv(t)
 	if _, code := runInit(t, "--agent", "nope"); code != 2 {
 		t.Fatalf("unknown agent exit = %d, want 2", code)
+	}
+}
+
+// init --agent omp and --agent pi use the extension installer; a second init adds nothing.
+func TestInitOmpAndPiInstallExtensions(t *testing.T) {
+	_, home := initEnv(t)
+	cfg := writeOmpConfig(t, home, ompConfig)
+	if out, code := runInit(t, "--agent", "omp", "--agent", "pi"); code != 0 {
+		t.Fatalf("init = %d:\n%s", code, out)
+	}
+	if !strings.Contains(string(readFile(t, cfg)), "recallmem") {
+		t.Fatal("omp config not updated by init")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".pi", "agent", "extensions", "recallmem.ts")); err != nil {
+		t.Fatalf("pi extension missing: %v", err)
+	}
+	before := readFile(t, cfg)
+	if _, code := runInit(t, "--agent", "omp", "--agent", "pi"); code != 0 {
+		t.Fatal("second init failed")
+	}
+	if !bytes.Equal(before, readFile(t, cfg)) {
+		t.Fatal("second init changed omp config")
 	}
 }

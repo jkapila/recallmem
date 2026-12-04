@@ -50,7 +50,7 @@ func readHook(r io.Reader) (hookInput, error) {
 }
 
 // agentNames are the values --agent accepts.
-var agentNames = []string{agentClaude, agentCodex, agentAntigravity}
+var agentNames = []string{agentClaude, agentCodex, agentAntigravity, agentOMP, agentPi}
 
 func validAgent(a string) error {
 	if slices.Contains(agentNames, a) {
