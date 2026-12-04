@@ -21,18 +21,25 @@ go build -o recallmem .
 ## Config
 
 `~/.config/recallmem/config.toml` (or `$XDG_CONFIG_HOME/recallmem/config.toml`). Every key is optional.
+`config.example.toml` has two ready blocks, OpenRouter and a local llama.cpp server.
 
 ```toml
 [llm]
 base_url    = "http://localhost:8080/v1"   # any OpenAI-compatible endpoint
 model       = "local"
 api_key_env = ""                           # name of an env var holding the key; empty for none
+api_key     = ""                           # optional key in this file, used only if the env var is unset
 
 [summarize]
 max_tokens = 8000                          # transcript budget, about 4 characters per token
 ```
 
 Defaults: `base_url` `http://localhost:8080/v1` (llama.cpp, Ollama, LM Studio), model `local`, no key.
+When `base_url` contains `openrouter.ai` and `api_key_env` is not set, `api_key_env` is `OPENROUTER_API_KEY`.
+
+The key is read from the env var named by `api_key_env` when that var is set. Otherwise `api_key` is used.
+A key in the file is stored in plain text. If it is set and the file is readable by other users, `summarize-run`
+writes a warning to `~/.local/state/recallmem/summarize.log`. Run `chmod 600` on the file. RecallMem does not refuse to run.
 `RECALLMEM_CONFIG` picks another file. `ENGRAM_URL` points at an engram that is not on `localhost:7437`.
 
 ## Privacy
@@ -46,17 +53,36 @@ Keep the default local endpoint if that is not acceptable. RecallMem does not re
 The files in `hooks/` are examples. Nothing is installed for you.
 
 - Claude Code: merge `hooks/claude.json` into `~/.claude/settings.json` (or a project's `.claude/settings.json`).
-- Codex CLI: `hooks/codex.json` has the same shape. The Codex hook file format is not checked yet; confirm it
-  against the Codex docs, and trust the hook as Codex requires, before relying on it.
+- Codex CLI: merge `hooks/codex.json` into `~/.codex/hooks.json`, appending to any arrays that already exist.
+  Codex asks you to trust new hooks. For a step-by-step live test, see [INSTALL-codex.md](INSTALL-codex.md).
 
-`SessionStart` runs `inject`, which prints the engram context to stdout. `SessionEnd` runs `summarize`,
+`SessionStart` runs `inject`, which prints the session-start text to stdout. `SessionEnd` runs `summarize`,
 which starts a detached `summarize-run` and returns at once, so ending a session never waits on the LLM.
+
+### What inject prints
+
+Inject prints at most 6000 bytes, in this order:
+
+1. `## Last session`: the Goal and Next steps text of the newest `session_summary` for the project, each cut to 1200 bytes.
+2. `## Recent memory`: the 15 newest observation titles for the project, one line each: `- [type] title (YYYY-MM-DD)`.
+
+If engram is down, or the project has nothing, inject prints nothing and exits 0.
+Every inject also writes exactly what it printed to `~/.local/state/recallmem/last-inject-<agent>.md`.
+
+To see what a session would get, run `recallmem show [--cwd DIR]` (default: the current directory). It
+prints the same text as inject, does not write the last-inject file, and exits 1 with a message if engram is down.
+
+### Tell the agent about it
+
+`instructions/AGENTS.snippet.md` is a short section you may paste into `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`.
+It tells the agent to read the injected memory first, and not to write summaries itself.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints engram's compact context for the project, capped at 6000 bytes. Prints nothing if engram is down. |
+| `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints the last session and recent memory for the project, capped at 6000 bytes. Prints nothing if engram is down. |
+| `recallmem show [--cwd DIR]` | Prints what inject would print for a directory. For humans; writes nothing. |
 | `recallmem summarize --agent claude\|codex` | Reads hook JSON on stdin, starts `summarize-run` detached, returns at once. |
 | `recallmem summarize-run ...` | Summarizes one session and saves it to engram. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
 
