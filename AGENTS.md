@@ -25,6 +25,7 @@ There is no second package requiring cmd/ or internal/.
 - Tests: *_test.go sits beside code; testdata/ holds transcript fixtures.
 
 Read [docs/SPEC.md](docs/SPEC.md) for design decisions and implementation phases.
+Read [docs/STATUS.md](docs/STATUS.md) for the current state, open items in order, and working rules.
 Read [docs/INSTALL-codex.md](docs/INSTALL-codex.md) for the manual Codex setup test.
 Use [skills/recallmem/SKILL.md](skills/recallmem/SKILL.md) for user-facing memory and setup questions.
 
