@@ -130,7 +130,7 @@ func isolateEnv(t *testing.T, llmURL, engramURL string) (statePath string) {
 }
 
 func TestSummarizeRunEndToEnd(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
 
 	var out, errOut bytes.Buffer
@@ -166,13 +166,13 @@ func TestSummarizeRunEndToEnd(t *testing.T) {
 	}
 	obs := fake.observations[0]
 	if obs["topic_key"] != "recallmem/session/s-claude-1" || obs["project"] != "demo" ||
-		obs["content"] != "## Goal\nAdd retry." || obs["session_id"] != "s-claude-1" {
+		!strings.HasPrefix(fmt.Sprint(obs["content"]), "## Goal\nAdd retry.\n") || obs["session_id"] != "s-claude-1" {
 		t.Errorf("observation = %v", obs)
 	}
 }
 
 func TestSummarizeRunSkipsDoneSession(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nx")
+	fake, srv := newFakeServers(t, validSummary)
 	statePath := isolateEnv(t, srv.URL, srv.URL)
 	args := []string{"summarize-run", "--agent", "codex", "--session", "s-codex-1",
 		"--cwd", "/work/demo", "--transcript", "testdata/codex-rollout.jsonl"}
@@ -199,7 +199,7 @@ func TestSummarizeRunSkipsDoneSession(t *testing.T) {
 }
 
 func TestSummarizeRunKeepsSessionWhenEngramIsDown(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nx")
+	fake, srv := newFakeServers(t, validSummary)
 	statePath := isolateEnv(t, srv.URL, closedURL(t))
 	args := []string{"summarize-run", "--agent", "claude", "--session", "s-claude-1",
 		"--cwd", "/work/demo", "--transcript", "testdata/claude-session.jsonl"}
@@ -349,7 +349,7 @@ func TestSummaryPromptAsksForFixedSectionsAndTags(t *testing.T) {
 }
 
 func TestBriefPromptMapsTags(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nx\n")
+	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
 	runSummarize(t, "s-1", claudeTranscript(t, "prompt"))
 
@@ -364,3 +364,6 @@ func TestBriefPromptMapsTags(t *testing.T) {
 		}
 	}
 }
+
+// validSummary is a session summary reply with the two required sections.
+const validSummary = "## Goal\nAdd retry.\n## Next steps\nWrite tests.\n"

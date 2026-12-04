@@ -154,7 +154,7 @@ func TestSummarizePolicy(t *testing.T) {
 			resetEnvSecrets()
 			t.Cleanup(resetEnvSecrets)
 
-			fake, srv := newFakeServers(t, "## Goal\nx")
+			fake, srv := newFakeServers(t, validSummary)
 			llm := srv.URL
 			if tt.remote {
 				llm = remoteHost
@@ -217,7 +217,7 @@ func TestPrivateTagsNeverSent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake, srv := newFakeServers(t, "## Goal\nKeep going.\n")
+			fake, srv := newFakeServers(t, validSummary)
 			statePath := isolateEnv(t, srv.URL, srv.URL)
 			appendConfig(t, tt.privacy)
 			transcript := claudeTranscript(t,

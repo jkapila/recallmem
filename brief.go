@@ -103,14 +103,11 @@ func briefPrompt(cfg Config) string {
 	return strings.ReplaceAll(briefPromptTemplate, "{BRIEF_BYTES}", strconv.Itoa(cfg.Inject.BriefBytes))
 }
 
-// cleanBrief checks that the model returned a brief and caps it at inject.brief_bytes,
-// cutting at a line boundary.
+// cleanBrief caps a brief at inject.brief_bytes, cutting at a line boundary.
+// The sections are checked by sectionReply.
 func cleanBrief(reply string, cfg Config) (string, error) {
 	briefBytes := cfg.Inject.BriefBytes
 	s := strings.TrimSpace(reply)
-	if !strings.Contains(s, "## Overall goal") {
-		return "", errors.New("brief reply lacks the ## Overall goal section")
-	}
 	if len(s) > briefBytes {
 		s = truncateBytes(s, briefBytes)
 		if i := strings.LastIndex(s, "\n"); i > 0 {
@@ -172,7 +169,7 @@ func writeBrief(ctx context.Context, cfg Config, eng *engram, project, cwd, inpu
 		return "", err
 	}
 	fmt.Fprintf(logw, "recallmem: project %s brief input redacted: %s\n", project, hitSummary(hits))
-	reply, err := chatComplete(ctx, cfg, briefPrompt(cfg), text, cfg.BriefMaxOutputTokens, logw)
+	reply, err := sectionReply(ctx, cfg, briefSet, briefPrompt(cfg), text, cfg.BriefMaxOutputTokens, logw)
 	if err != nil {
 		return "", err
 	}

@@ -106,7 +106,7 @@ func runSummary(ctx context.Context, cfg Config, eng *engram, statePath string, 
 	if renderTurns(turns) != before {
 		fmt.Fprintf(logw, "recallmem: session %s transcript trimmed to the newest turns\n", h.SessionID)
 	}
-	summary, err := chatComplete(ctx, cfg, summaryPrompt, renderTurns(turns), cfg.MaxOutputTokens, logw)
+	summary, err := sectionReply(ctx, cfg, summarySet, summaryPrompt, renderTurns(turns), cfg.MaxOutputTokens, logw)
 	if err != nil {
 		return err
 	}

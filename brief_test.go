@@ -49,7 +49,7 @@ func runSummarize(t *testing.T, session, transcript string) string {
 }
 
 func TestBriefCreatedThenUpdated(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
 
 	fake.briefReply = "## Overall goal\nShip retry.\n## Current state\n- first pass"
@@ -59,7 +59,7 @@ func TestBriefCreatedThenUpdated(t *testing.T) {
 		t.Fatalf("after first session: %d brief observations, want 1", len(briefs))
 	}
 	if briefs[0]["topic_key"] != "recallmem/project/demo" || briefs[0]["title"] != "Project brief: demo" ||
-		briefs[0]["content"] != fake.briefReply {
+		!strings.HasPrefix(fmt.Sprint(briefs[0]["content"]), "## Overall goal\nShip retry.\n\n## Current state\n- first pass") {
 		t.Fatalf("brief observation = %v", briefs[0])
 	}
 
@@ -94,7 +94,7 @@ func TestBriefFailureKeepsSummary(t *testing.T) {
 		"no sections": "Here is a summary of the project.",
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+			fake, srv := newFakeServers(t, validSummary)
 			fake.briefReply = reply
 			statePath := isolateEnv(t, srv.URL, srv.URL)
 
@@ -127,7 +127,7 @@ func TestBriefFailureKeepsSummary(t *testing.T) {
 // The summary reply carries a token; the remote brief call must get it masked.
 func TestBriefSentWithEntropyMasked(t *testing.T) {
 	const entropy = "Tq8mV2zR9kL4pX7wN1bH6cY3sJ0dF5gA8eU2iOwx"
-	fake, srv := newFakeServers(t, "## Goal\nkey "+entropy+"\n")
+	fake, srv := newFakeServers(t, "## Goal\nkey "+entropy+"\n## Next steps\nx\n")
 	old := http.DefaultClient.Transport
 	http.DefaultClient.Transport = remoteTransport{target: srv.URL}
 	t.Cleanup(func() { http.DefaultClient.Transport = old })
@@ -154,7 +154,7 @@ func TestBriefSentWithEntropyMasked(t *testing.T) {
 
 // An unterminated PEM key in the summary may be only partly masked, so a remote brief call must not go out.
 func TestBriefSkippedWhenPEMUnterminated(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nkey\n-----BEGIN "+"PRIVATE KEY-----\nMIIBOgIBAAJB\n")
+	fake, srv := newFakeServers(t, "## Goal\nkey\n## Next steps\nx\n-----BEGIN "+"PRIVATE KEY-----\nMIIBOgIBAAJB\n")
 	old := http.DefaultClient.Transport
 	http.DefaultClient.Transport = remoteTransport{target: srv.URL}
 	t.Cleanup(func() { http.DefaultClient.Transport = old })
@@ -239,7 +239,7 @@ func TestCleanBriefCapsAtLimit(t *testing.T) {
 	if strings.HasSuffix(got, " ") || !strings.HasSuffix(got, "bytes") {
 		t.Fatalf("cut in the middle of a line: %q", got[len(got)-20:])
 	}
-	if _, err := cleanBrief("no headings here", defaultConfig()); err == nil {
+	if _, missing := normalizeSections("no headings here", briefSet); len(missing) == 0 {
 		t.Fatal("a reply without the sections must be rejected")
 	}
 }
@@ -295,7 +295,7 @@ func TestBriefTitlesStayOutOfRecentMemory(t *testing.T) {
 }
 
 func TestLocalBriefUsedWhenEngramHasNone(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nAdd retry.\n")
+	fake, srv := newFakeServers(t, validSummary)
 	fake.recent = demoRows() // newest rows have no brief, as when engram reads only its newest 200
 	isolateEnv(t, srv.URL, srv.URL)
 	path, err := briefFile("demo")
@@ -325,7 +325,7 @@ func TestLocalBriefUsedWhenEngramHasNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(saved)) != strings.TrimSpace(fake.briefReply) {
+	if !strings.HasPrefix(string(saved), "## Overall goal\nMerged brief.\n") {
 		t.Fatalf("local copy = %q, want the new brief", saved)
 	}
 }

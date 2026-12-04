@@ -42,7 +42,7 @@ func TestMaxTokensSentPerCall(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake, srv := newFakeServers(t, "## Goal\nx\n")
+			fake, srv := newFakeServers(t, validSummary)
 			isolateEnv(t, srv.URL, srv.URL)
 			appendConfig(t, tt.config)
 			runSummarize(t, "s-1", claudeTranscript(t, "prompt"))
@@ -63,7 +63,7 @@ func TestMaxTokensSentPerCall(t *testing.T) {
 }
 
 func TestInputCeilingTrimsTranscript(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nx\n")
+	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
 	appendConfig(t, "[llm]\nmax_input_tokens = 400\n")
 	long := strings.Repeat("alpha beta gamma ", 400)
@@ -88,7 +88,7 @@ func TestInputCeilingTrimsTranscript(t *testing.T) {
 }
 
 func TestChatCompleteBackstopCutsInput(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nx\n")
+	fake, srv := newFakeServers(t, validSummary)
 	cfg := defaultConfig()
 	cfg.BaseURL = srv.URL + "/v1"
 	cfg.MaxInputTokens = 50
