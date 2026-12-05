@@ -147,6 +147,22 @@ func RunStarter(ctx context.Context, cfg config.Config, eng store.Store, project
 	return nil
 }
 
+// ResolveProject names the engram project of cwd (default: the current folder), as inject does.
+func ResolveProject(eng store.Store, cwd string) (string, error) {
+	if cwd == "" || cwd == "." {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		cwd = wd
+	}
+	p, err := eng.ProjectFor(cwd)
+	if err != nil || p == "" {
+		return "", fmt.Errorf("cannot tell the engram project of %s (is engram running? pass --project)", cwd)
+	}
+	return p, nil
+}
+
 // CmdStarterRun is the detached run that inject starts for a new project.
 func CmdStarterRun(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("starter-run", flag.ContinueOnError)
@@ -156,9 +172,14 @@ func CmdStarterRun(args []string, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *project == "" {
-		fmt.Fprintln(stderr, "recallmem starter-run: --project is required")
-		return 2
+	eng := store.NewEngram(10 * time.Second)
+	if *project == "" || *project == "." {
+		p, err := ResolveProject(eng, *cwd)
+		if err != nil {
+			fmt.Fprintln(stderr, "recallmem starter-run:", err)
+			return 2
+		}
+		*project = p
 	}
 	cfg, err := config.LoadConfig()
 	if err != nil {

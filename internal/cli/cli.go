@@ -22,8 +22,9 @@ const usage = `usage:
   recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
   recallmem brief     [--cwd DIR] [--seed]    (prints the project brief; --seed builds one from past summaries)
   recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
-  recallmem retry [--project P] [--dry-run]  (runs again the sessions whose last attempt failed)
+  recallmem retry [--project P] [--dry-run] [--clear [--waiting]]  (runs again failed sessions; --clear drops them for good)
   recallmem sweep --agent antigravity --cwd DIR  (internal: summarizes finished Antigravity conversations; started by inject)
+  recallmem starter [--cwd DIR] [--yes]   (builds a first brief for this folder from its docs; asks before sending to a remote endpoint)
   recallmem starter-run --project P --cwd DIR   (internal: builds a first brief from the repo docs; started by inject)
   recallmem allow P [--dry-run]           (lists project P in privacy.remote_projects, so its summaries may go to a remote endpoint)
   recallmem deny P [--dry-run]            (records that P is refused; RecallMem does not ask again; the config is unchanged)
@@ -65,6 +66,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return summarize.CmdRetry(args[1:], stdout, stderr)
 	case "sweep":
 		return summarize.CmdSweep(args[1:], stderr)
+	case "starter":
+		return cmdStarter(args[1:], stdin, stdout, stderr)
 	case "starter-run":
 		return brief.CmdStarterRun(args[1:], stderr)
 	case "allow":

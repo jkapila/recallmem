@@ -56,6 +56,8 @@ To build a project brief from stored summaries, or inspect and retry failures:
 recallmem brief --seed
 recallmem retry --dry-run
 recallmem retry
+recallmem retry --clear   # drop failed sessions for good (--waiting adds those waiting for allow)
+recallmem starter         # build this folder's first brief from its docs; asks before allowing a remote project
 ```
 
 Seeding calls the configured LLM and saves a brief. Retry runs recorded failed,

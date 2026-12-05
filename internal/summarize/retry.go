@@ -126,6 +126,8 @@ func CmdRetry(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	project := fs.String("project", "", "only sessions of this engram project")
 	dry := fs.Bool("dry-run", false, "list the sessions that would be retried and make no LLM call")
+	clear := fs.Bool("clear", false, "drop failed sessions from the retry queue for good (marks them done)")
+	withWaiting := fs.Bool("waiting", false, "with --clear: include sessions waiting for allow")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -157,11 +159,33 @@ func CmdRetry(args []string, stdout, stderr io.Writer) int {
 		if *project != "" && p != *project {
 			continue
 		}
+		if *clear {
+			if st.LastError != "" || *withWaiting {
+				todo = append(todo, item{st, p})
+			}
+			continue
+		}
 		if st.LastError == "" && !cfg.IsLocal() && !slices.Contains(cfg.RemoteProjects, p) {
 			stillWaiting = append(stillWaiting, st) // not allowed yet: stays waiting, never sent
 			continue
 		}
 		todo = append(todo, item{st, p})
+	}
+	if *clear {
+		for _, it := range todo {
+			if *dry {
+				fmt.Fprintf(stdout, "would clear session %s: project %s, %s\n", it.st.Session, nameOr(it.project), nameOr(it.st.LastError))
+			} else if err := state.MarkDone(statePath, it.st.Session); err != nil {
+				fmt.Fprintln(stderr, "recallmem retry:", err)
+				return 1
+			}
+		}
+		if *dry {
+			fmt.Fprintf(stdout, "%d sessions would be cleared (dry run, nothing written)\n", len(todo))
+		} else {
+			fmt.Fprintf(stdout, "cleared %d sessions\n", len(todo))
+		}
+		return 0
 	}
 	if *dry {
 		for _, st := range stillWaiting {
