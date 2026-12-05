@@ -70,6 +70,10 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		r.line("✗", "project: "+perr.Error())
 	} else {
 		r.line("✓", fmt.Sprintf("project: %s (source %s) for %s", project, source, *cwd))
+		// Inject lists the project's observations; if that fails it prints nothing for this folder.
+		if _, err := eng.RecentObservations(project, 1); err != nil {
+			r.line("✗", "inject: prints nothing for "+*cwd+": "+err.Error())
+		}
 	}
 	checkKey(r, cfg)
 	if *noLLM {
@@ -106,7 +110,11 @@ func checkConfig(r *doctorReport) config.Config {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		r.line("✓", fmt.Sprintf("config: no file at %s, using defaults: base_url %s, model %s", path, cfg.BaseURL, cfg.Model))
 	} else {
-		r.line("✓", fmt.Sprintf("config: %s parses; base_url %s, model %s", path, cfg.BaseURL, cfg.Model))
+		fb := ""
+		if len(cfg.FallbackModels) > 0 {
+			fb = ", fallback models " + strings.Join(cfg.FallbackModels, ", ")
+		}
+		r.line("✓", fmt.Sprintf("config: %s parses; base_url %s, model %s%s", path, cfg.BaseURL, cfg.Model, fb))
 	}
 	for _, w := range config.ConfigWarnings(cfg) {
 		r.line("!", "config: "+w)

@@ -94,6 +94,11 @@ func (e *Engram) RecentObservations(project string, limit int) ([]Observation, e
 	var out []Observation
 	q := url.Values{"project": {project}, "limit": {fmt.Sprint(limit)}}
 	if err := e.GetJSON("/observations/recent", q, &out); err != nil {
+		// engram answers 404 (listing available_projects) for a project with no rows yet:
+		// that is a new project, not a failure, and inject must still print the first-run block.
+		if strings.Contains(err.Error(), "HTTP 404") && strings.Contains(err.Error(), "available_projects") {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return out, nil

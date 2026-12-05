@@ -184,3 +184,15 @@ func TestDoctorFailsOnEmptyReply(t *testing.T) {
 		t.Fatalf("empty 200 reply should fail the router check:\n%s", out)
 	}
 }
+
+func TestDoctorFlagsInjectFailure(t *testing.T) {
+	fake, srv := newFakeServers(t, "OK")
+	fake.recentDown = true
+	isolateEnv(t, srv.URL, srv.URL)
+	writeHooks(t)
+
+	code, out := runDoctor(t, "--no-llm", "--cwd", "/work/other")
+	if code == 0 || !strings.Contains(out, "✗ inject: prints nothing for /work/other") {
+		t.Fatalf("exit %d, want an inject failure line:\n%s", code, out)
+	}
+}

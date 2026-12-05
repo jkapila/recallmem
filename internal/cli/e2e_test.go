@@ -45,6 +45,8 @@ type fakeServers struct {
 	sessions     []map[string]any
 	projectCwd   string
 	recent       []map[string]any // rows served by GET /observations/recent
+	recentDown   bool             // /observations/recent answers 500
+	newProject   bool             // /observations/recent answers 404 like engram does for a project with no rows
 }
 
 // briefMarker is in the brief prompt only; the fake uses it to tell brief calls from summary calls.
@@ -113,8 +115,16 @@ func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Serve
 			return
 		}
 		fs.mu.Lock()
-		rows := fs.recent
+		rows, unknown := fs.recent, fs.newProject
 		fs.mu.Unlock()
+		if fs.recentDown {
+			http.Error(w, `{"error":"boom"}`, http.StatusInternalServerError)
+			return
+		}
+		if unknown {
+			http.Error(w, `{"error":"project not found","available_projects":["other"]}`, http.StatusNotFound)
+			return
+		}
 		if rows == nil {
 			rows = []map[string]any{}
 		}
@@ -283,6 +293,21 @@ func TestInjectEndToEnd(t *testing.T) {
 	}
 	if strings.Contains(errOut.String(), "tokens (") {
 		t.Fatalf("inject must print only the context, stderr = %q", errOut.String())
+	}
+}
+
+func TestInjectNewProjectPrintsFirstRunBlock(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.newProject = true
+	isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(`{"session_id":"s-codex-1","cwd":"/work/demo"}`)
+	if code := Run([]string{"inject", "--agent", "codex"}, in, &out, &errOut); code != 0 {
+		t.Fatalf("inject = %d", code)
+	}
+	if out.Len() == 0 || strings.Contains(errOut.String(), "404") {
+		t.Fatalf("new project must get the first-run block, stdout=%q stderr=%q", out.String(), errOut.String())
 	}
 }
 
