@@ -131,12 +131,20 @@ func ChatComplete(ctx context.Context, cfg config.Config, system, user string, m
 func HttpStatusError(cfg config.Config, status int, data []byte) error {
 	if status == http.StatusUnauthorized && cfg.Key() == "" {
 		if cfg.APIKeyEnv != "" {
-			return fmt.Errorf("llm: HTTP 401: no API key reached RecallMem (env %s not set and no api_key in config)", cfg.APIKeyEnv)
+			return &statusError{status, fmt.Sprintf("llm: HTTP 401: no API key reached RecallMem (env %s not set and no api_key in config)", cfg.APIKeyEnv)}
 		}
-		return errors.New("llm: HTTP 401: no API key reached RecallMem (no api_key_env or api_key in config)")
+		return &statusError{status, "llm: HTTP 401: no API key reached RecallMem (no api_key_env or api_key in config)"}
 	}
-	return fmt.Errorf("llm: HTTP %d: %s", status, textcut.Truncate(string(data), 300))
+	return &statusError{status, fmt.Sprintf("llm: HTTP %d: %s", status, textcut.Truncate(string(data), 300))}
 }
+
+// statusError keeps the HTTP status so SectionReply can decide on a fallback.
+type statusError struct {
+	status int
+	msg    string
+}
+
+func (e *statusError) Error() string { return e.msg }
 
 // isOpenRouter reports whether base_url is an OpenRouter endpoint.
 func isOpenRouter(cfg config.Config) bool {

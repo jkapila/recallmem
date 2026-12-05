@@ -5,6 +5,7 @@
 # [llm]
 # base_url    = "https://openrouter.ai/api/v1"
 # model       = "google/gemini-2.5-flash-lite"   # example name; check it on openrouter.ai/models first
+# fallback_models = ["openai/gpt-6-luna-pro", "xiaomi/mimo-v2.6-pro"]  # optional; tried in this order if model fails (network, 404, 408, 429, 5xx, no usable reply); same base_url and key
 # api_key_env = "OPENROUTER_API_KEY"            # the env var wins; api_key below is the fallback
 # api_key     = ""                              # optional; if set, run: chmod 600 on this file
 # max_input_tokens  = 8000                      # hard cap on input per LLM call, about 4 characters per token; also the transcript budget

@@ -90,6 +90,7 @@ A warning goes to stderr when `inject.max_bytes` is smaller than `inject.brief_b
 |---|---|---|
 | `llm.base_url` | `http://localhost:8080/v1` | OpenAI-compatible endpoint for every LLM call |
 | `llm.model` | `local` | model name sent with each call |
+| `llm.fallback_models` | `[]` | one-line array of model names tried in order when `model` fails (network error, HTTP 404/408/429/5xx, no usable reply); same `base_url` and key; 400/401/403 do not fall back |
 | `llm.api_key_env` | `""` (`OPENROUTER_API_KEY` for openrouter.ai) | env var that holds the key; it wins over `api_key` |
 | `llm.api_key` | `""` | key stored in the file (plain text; keep the file `chmod 600`) |
 | `llm.max_input_tokens` | `8000` | hard input ceiling per call, about 4 characters per token |

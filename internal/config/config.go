@@ -16,10 +16,12 @@ import (
 
 // Config is ~/.config/recallmem/config.toml. Missing keys keep their defaults.
 type Config struct {
-	BaseURL   string // OpenAI-compatible base URL, e.g. http://localhost:8080/v1
-	Model     string
-	APIKeyEnv string // name of the env var holding the key; empty for no key
-	APIKey    string // Key written in config.toml; used only when APIKeyEnv is unset
+	BaseURL string // OpenAI-compatible base URL, e.g. http://localhost:8080/v1
+	Model   string
+	// FallbackModels are tried in order, with the same base_url and key, when Model fails.
+	FallbackModels []string
+	APIKeyEnv      string // name of the env var holding the key; empty for no key
+	APIKey         string // Key written in config.toml; used only when APIKeyEnv is unset
 	// Hard ceilings per LLM call. Input is cut at the end; output is sent as max_tokens.
 	// MaxInputTokens also budgets the transcript for a summary.
 	MaxInputTokens       int
@@ -213,6 +215,13 @@ func LoadConfig() (Config, error) {
 	if v, ok := tbl["llm"]["model"]; ok {
 		cfg.Model = v
 	}
+	if v, ok := tbl["llm"]["fallback_models"]; ok {
+		list, err := parseStringArray(v)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: llm.fallback_models %w", path, err)
+		}
+		cfg.FallbackModels = list
+	}
 	if v, ok := tbl["llm"]["api_key_env"]; ok {
 		cfg.APIKeyEnv = v
 	} else if strings.Contains(cfg.BaseURL, "openrouter.ai") {
@@ -363,4 +372,33 @@ func parseValue(s string) (string, error) {
 		s = s[:i]
 	}
 	return strings.TrimSpace(s), nil
+}
+
+// parseStringArray reads a one-line TOML array of non-empty quoted strings.
+func parseStringArray(v string) ([]string, error) {
+	bad := errors.New(`must be an array of non-empty strings, like ["a/b", "c/d"]`)
+	if !strings.HasPrefix(v, "[") || !strings.HasSuffix(v, "]") {
+		return nil, bad
+	}
+	inner := strings.TrimSpace(v[1 : len(v)-1])
+	var out []string
+	for inner != "" {
+		if inner[0] != '"' {
+			return nil, bad
+		}
+		end := strings.Index(inner[1:], `"`)
+		if end < 1 {
+			return nil, bad
+		}
+		out = append(out, inner[1:end+1])
+		inner = strings.TrimSpace(inner[end+2:])
+		if inner == "" {
+			break
+		}
+		if inner[0] != ',' {
+			return nil, bad
+		}
+		inner = strings.TrimSpace(inner[1:])
+	}
+	return out, nil
 }

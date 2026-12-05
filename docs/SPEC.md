@@ -66,6 +66,8 @@ model    = "qwen3-4b-instruct"
 api_key_env = "OPENROUTER_API_KEY"      # empty for local
 ```
 
+Optional `fallback_models = ["a", "b"]` lists models tried in order, with the same `base_url` and key, when `model` fails with a network error, HTTP 404, 408, 429 or 5xx, or no usable reply (after the skeleton retry). HTTP 400, 401 and 403 do not fall back. The privacy gate runs once before any call and is unchanged. Each fallback is logged by model name and reason.
+
 Local is the default. A remote endpoint sends transcripts off the machine, so the README states this plainly.
 
 ### Privacy

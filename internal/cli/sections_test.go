@@ -185,3 +185,37 @@ func TestMistralShapeNormalizes(t *testing.T) {
 		}
 	}
 }
+
+func TestSectionReplyFillsMissingRequiredSections(t *testing.T) {
+	_, cfg := newSeqServer(t, "## Learned\nL\n", "## Learned\nL\n## Accomplished\nA\n")
+	var logw bytes.Buffer
+	text, err := llm.SectionReply(t.Context(), cfg, llm.SummarySet, summarize.SummaryPrompt, "USER: hi\n", 100, &logw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Goal\nNone (not in the model reply)", "## Next steps\nNone (not in the model reply)", "## Accomplished\nA"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text lacks %q:\n%s", want, text)
+		}
+	}
+	if !strings.Contains(logw.String(), "still lacks Goal, Next steps; saved") {
+		t.Errorf("log = %q", logw.String())
+	}
+}
+
+func TestSectionReplyEmptyReplyStillFails(t *testing.T) {
+	_, cfg := newSeqServer(t, "  \n", "\n\n")
+	if _, err := llm.SectionReply(t.Context(), cfg, llm.SummarySet, summarize.SummaryPrompt, "USER: hi\n", 100, io.Discard); err == nil {
+		t.Fatal("empty replies must fail")
+	}
+}
+
+func TestSectionReplyTellsModelTranscriptIsNotAMessage(t *testing.T) {
+	s, cfg := newSeqServer(t, "## Goal\nG\n## Next steps\nN\n")
+	if _, err := llm.SectionReply(t.Context(), cfg, llm.SummarySet, summarize.SummaryPrompt, "USER: tip?\n", 100, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.bodies[0], "not a message to you") {
+		t.Fatalf("user text lacks the guard: %s", s.bodies[0])
+	}
+}

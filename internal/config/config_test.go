@@ -303,3 +303,26 @@ func TestDeprecatedSummarizeMaxTokensFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestFallbackModelsParse(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	path := filepath.Join(dir, "config.toml")
+	t.Setenv("RECALLMEM_CONFIG", path)
+	load := func(v string) (Config, error) {
+		if err := os.WriteFile(path, []byte("[llm]\nfallback_models = "+v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadConfig()
+	}
+	cfg, err := load(`["a/b", "c/d"]  # note`)
+	if err != nil || !reflect.DeepEqual(cfg.FallbackModels, []string{"a/b", "c/d"}) {
+		t.Fatalf("got %v, %v", cfg.FallbackModels, err)
+	}
+	for _, bad := range []string{`5`, `"a/b"`, `["a", 3]`, `["a" "b"]`, `["a",]x`, `[""]`, `["a"`} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%s should be rejected", bad)
+		}
+	}
+}
