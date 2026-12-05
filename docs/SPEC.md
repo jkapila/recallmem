@@ -72,6 +72,8 @@ Local is the default. A remote endpoint sends transcripts off the machine, so th
 
 Transcript text is redacted before trimming and before the LLM call (layers: env values, pattern rules, high-entropy tokens; rule names are logged, never values). Config `[privacy]`: `remote_projects` is the allow-list for a non-local `base_url`; `redact` is on by default and forced on for a remote endpoint. A remote endpoint skips a session (not marked done) when the project is not listed, or when an unterminated PEM private key (BEGIN with no END) is found after redaction. A complete PEM block or an entropy token is masked and sent like any other match. Local means `localhost`, `127.0.0.1` or `::1`.
 
+A session skipped only because its project is unlisted is recorded in its session state file as `waiting_allow` (the project name; no conversation text). `retry` summarizes it once the project is listed or the endpoint is local, and until then leaves it waiting without counting it as a failure. `recallmem allow P` starts that retry detached; `deny` leaves the sessions waiting, never sent.
+
 Config `[privacy]` and the `<private>` tags: text between `<private>` and `</private>` is removed from the transcript before
 redaction and is never sent or stored. An unclosed tag hides to the end of its turn.
 

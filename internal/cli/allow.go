@@ -8,6 +8,7 @@ import (
 
 	"github.com/jkapila/recallmem/internal/config"
 	"github.com/jkapila/recallmem/internal/state"
+	"github.com/jkapila/recallmem/internal/summarize"
 )
 
 // `allow` and `deny` answer the first-session question for a project. allow lists the
@@ -99,6 +100,16 @@ func cmdAllow(args []string, stdout, stderr io.Writer) int {
 	if err := state.UpdateProject(project, func(r *state.ProjectRecord) { r.Decision = state.DecisionAllowed }); err != nil {
 		fmt.Fprintln(stderr, "recallmem allow: record the decision:", err)
 		return 1
+	}
+	if sp, err := state.StatePath(); err == nil {
+		if n := summarize.CountWaitingAllow(sp, project); n > 0 {
+			logPath, _ := state.SummarizeLogPath()
+			if err := summarize.StartRetry([]string{"retry", "--project", project}, logPath); err != nil {
+				fmt.Fprintf(stdout, "%d waiting sessions of %s; could not start the summary (run recallmem retry): %v\n", n, project, err)
+			} else {
+				fmt.Fprintf(stdout, "%d waiting sessions of %s will be summarized in the background\n", n, project)
+			}
+		}
 	}
 	return 0
 }

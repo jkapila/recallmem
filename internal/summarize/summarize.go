@@ -60,7 +60,12 @@ var MinSummaryTokens = 200
 
 // errSkip means the session is left unsummarized on purpose. It is not marked
 // done, so it can be summarized later.
-type errSkip struct{ reason string }
+type errSkip struct {
+	reason string
+	// waitProject is set when the only reason is that this project is not in
+	// privacy.remote_projects: the session then waits until the project is allowed.
+	waitProject string
+}
 
 func (e errSkip) Error() string { return e.reason }
 
@@ -152,7 +157,9 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 func prepareTurns(cfg config.Config, project, sessionID string, turns []transcripts.Turn, private int, logw io.Writer) ([]transcripts.Turn, error) {
 	remote := !cfg.IsLocal()
 	if remote && !slices.Contains(cfg.RemoteProjects, project) {
-		return nil, skip(logw, sessionID, "remote base_url and project "+project+" is not in privacy.remote_projects")
+		err := skip(logw, sessionID, "remote base_url and project "+project+" is not in privacy.remote_projects").(errSkip)
+		err.waitProject = project
+		return nil, err
 	}
 	if !cfg.Redact && !remote {
 		fmt.Fprintf(logw, "recallmem: session %s private=%d redaction off (local base_url)\n", sessionID, private)
@@ -207,7 +214,7 @@ You are updating an existing summary of this same session. The user message hold
 
 func skip(logw io.Writer, session, reason string) error {
 	fmt.Fprintf(logw, "recallmem: session %s skipped: %s\n", session, reason)
-	return errSkip{reason}
+	return errSkip{reason: reason}
 }
 
 func CmdSummarize(args []string, stdin io.Reader, stderr io.Writer) int {

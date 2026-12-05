@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -30,7 +31,27 @@ func runRecorded(ctx context.Context, cfg config.Config, eng store.Store, stateP
 		err = RunSummary(ctx, cfg, eng, statePath, agent, h, transcript, logw)
 	}
 	var skipped errSkip
-	if err == nil || errors.As(err, &skipped) {
+	if err == nil {
+		if st, lerr := LoadSession(SessionsDirFrom(statePath), h.SessionID); lerr == nil && st.WaitingAllow != "" {
+			_ = updateSession(SessionsDirFrom(statePath), h.SessionID, func(s *SessionState) { s.WaitingAllow = "" })
+		}
+		return nil
+	}
+	if errors.As(err, &skipped) {
+		if skipped.waitProject == "" {
+			return err
+		}
+		// Keep the session until its project is allowed. No conversation text is stored.
+		if rerr := updateSession(SessionsDirFrom(statePath), h.SessionID, func(s *SessionState) {
+			s.Session, s.Agent, s.CWD = h.SessionID, agent, h.CWD
+			if transcript != "" {
+				s.Transcript = transcript
+			}
+			s.Mode = mode
+			s.WaitingAllow = skipped.waitProject
+		}); rerr != nil {
+			fmt.Fprintf(logw, "recallmem: session %s: waiting state not recorded: %v\n", h.SessionID, rerr)
+		}
 		return err
 	}
 	rerr := updateSession(SessionsDirFrom(statePath), h.SessionID, func(s *SessionState) {
@@ -48,8 +69,23 @@ func runRecorded(ctx context.Context, cfg config.Config, eng store.Store, stateP
 	return err
 }
 
-// WaitingSessions lists the sessions whose last attempt failed and that are not in
-// done.json, oldest failure first.
+// StartRetry starts `recallmem retry` detached; tests replace it.
+var StartRetry = state.StartDetached
+
+// CountWaitingAllow is the number of unfinished sessions waiting for project to be allowed.
+func CountWaitingAllow(statePath, project string) int {
+	n := 0
+	ws, _ := WaitingSessions(statePath)
+	for _, st := range ws {
+		if st.WaitingAllow == project {
+			n++
+		}
+	}
+	return n
+}
+
+// WaitingSessions lists the sessions whose last attempt failed or that wait for their
+// project to be allowed, and that are not in done.json, oldest failure first.
 func WaitingSessions(statePath string) ([]SessionState, error) {
 	done, err := state.LoadState(statePath)
 	if err != nil {
@@ -66,7 +102,7 @@ func WaitingSessions(statePath string) ([]SessionState, error) {
 			continue
 		}
 		var st SessionState
-		if json.Unmarshal(data, &st) != nil || st.Session == "" || st.LastError == "" {
+		if json.Unmarshal(data, &st) != nil || st.Session == "" || (st.LastError == "" && st.WaitingAllow == "") {
 			continue
 		}
 		if _, ok := done[st.Session]; ok {
@@ -115,12 +151,22 @@ func CmdRetry(args []string, stdout, stderr io.Writer) int {
 		project string
 	}
 	var todo []item
+	var stillWaiting []SessionState
 	for _, st := range waiting {
 		p, _ := eng.ProjectFor(st.CWD) // engram may be down; the project then shows as unknown
 		if *project != "" && p != *project {
 			continue
 		}
+		if st.LastError == "" && !cfg.IsLocal() && !slices.Contains(cfg.RemoteProjects, p) {
+			stillWaiting = append(stillWaiting, st) // not allowed yet: stays waiting, never sent
+			continue
+		}
 		todo = append(todo, item{st, p})
+	}
+	if *dry {
+		for _, st := range stillWaiting {
+			fmt.Fprintf(stdout, "waiting for allow: session %s, project %s\n", st.Session, nameOr(st.WaitingAllow))
+		}
 	}
 	if len(todo) == 0 {
 		fmt.Fprintln(stdout, "no sessions waiting for retry")
@@ -129,7 +175,7 @@ func CmdRetry(args []string, stdout, stderr io.Writer) int {
 	if *dry {
 		for _, it := range todo {
 			fmt.Fprintf(stdout, "would retry session %s: project %s, agent %s, %s mode, failed %s: %s\n",
-				it.st.Session, nameOr(it.project), it.st.Agent, modeOf(it.st), it.st.ErrorAt, it.st.LastError)
+				it.st.Session, nameOr(it.project), it.st.Agent, modeOf(it.st), it.st.ErrorAt, nameOr(it.st.LastError))
 		}
 		fmt.Fprintf(stdout, "%d sessions would be retried (dry run, no LLM call)\n", len(todo))
 		return 0

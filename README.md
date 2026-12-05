@@ -354,7 +354,7 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | `recallmem init [--agent claude\|codex ...] [--seed N] [--dry-run]` | Sets up the config (only if missing), the hooks for each agent, runs doctor with `--no-llm`, and with `--seed N` seeds this folder's brief. |
 | `recallmem checkpoint --agent claude\|codex\|antigravity\|omp\|pi` | PostToolUse and Stop hook. Reads hook JSON on stdin; returns at once, and starts a checkpoint detached when a threshold is reached. See [Checkpoints](#checkpoints). |
 | `recallmem retry [--project P] [--dry-run]` | Runs again, one at a time, each session whose last attempt failed and is not done, in the mode that failed. `--dry-run` lists them and makes no request. |
-| `recallmem allow <project> [--dry-run]` | Lists the project in `privacy.remote_projects` with a text edit that keeps the comments. Backs up `config.toml` to `config.toml.bak` first and refuses a multi-line list. Marks the project allowed. |
+| `recallmem allow <project> [--dry-run]` | Lists the project in `privacy.remote_projects` with a text edit that keeps the comments. Backs up `config.toml` to `config.toml.bak` first and refuses a multi-line list. Marks the project allowed and summarizes, in the background, earlier sessions that waited for it. |
 | `recallmem deny <project> [--dry-run]` | Records the refusal in `projects.json`, so RecallMem stops asking. The config is not changed. |
 | `recallmem starter-run --project P --cwd DIR` | Internal: started detached by `inject` for a new allowed project. Builds the starter brief from the repo docs. |
 | `recallmem sweep --agent antigravity --cwd DIR` | Internal: started detached by `inject` for Antigravity. Summarizes the folder's finished conversations. |

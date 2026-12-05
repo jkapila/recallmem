@@ -76,7 +76,7 @@ When inject prints `## RecallMem` with "No memory for project X yet" and asks a 
 about sending summaries to a host, ask the user that one question, in plain words, and wait
 for the answer. Do not decide for them.
 
-- The user says yes: run `recallmem allow X`.
+- The user says yes: run `recallmem allow X`. Earlier sessions of X that were skipped for privacy are then summarized in the background.
 - The user says no: run `recallmem deny X`.
 - The user has not answered: do nothing, and say that sessions in X are not summarized yet.
 

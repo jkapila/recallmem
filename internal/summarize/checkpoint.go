@@ -48,7 +48,10 @@ type SessionState struct {
 	Transcript string `json:"transcript,omitempty"`
 	Mode       string `json:"mode,omitempty"` // "end" or "checkpoint": the mode of the failed attempt
 	LastError  string `json:"last_error,omitempty"`
-	ErrorAt    string `json:"error_at,omitempty"`
+	// WaitingAllow is the engram project whose session was skipped only because it is not in
+	// privacy.remote_projects. Retry summarizes the session once the project is allowed.
+	WaitingAllow string `json:"waiting_allow,omitempty"`
+	ErrorAt      string `json:"error_at,omitempty"`
 }
 
 // lockStale is how old a lock file may be before it is ignored (a crashed run).

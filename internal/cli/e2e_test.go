@@ -141,10 +141,13 @@ func isolateEnv(t *testing.T, llmURL, engramURL string) (statePath string) {
 	t.Setenv("RECALLMEM_STATE", "")
 	t.Setenv("ENGRAM_URL", engramURL)
 	// Detached jobs are stubbed: a real launch would re-run the test binary.
-	oldSweep, oldStarter := summarize.StartSweep, brief.StartStarter
+	oldSweep, oldStarter, oldRetry := summarize.StartSweep, brief.StartStarter, summarize.StartRetry
+	summarize.StartRetry = func([]string, string) error { return nil }
 	summarize.StartSweep = func([]string, string) error { return nil }
 	brief.StartStarter = func([]string, string) error { return nil }
-	t.Cleanup(func() { summarize.StartSweep, brief.StartStarter = oldSweep, oldStarter })
+	t.Cleanup(func() {
+		summarize.StartSweep, brief.StartStarter, summarize.StartRetry = oldSweep, oldStarter, oldRetry
+	})
 	cfgPath := filepath.Join(dir, "config", "recallmem", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
