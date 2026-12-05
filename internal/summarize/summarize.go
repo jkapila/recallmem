@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -74,9 +76,15 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 		return nil
 	}
 	if transcript == "" {
-		if transcript, err = transcripts.TranscriptPath(agent, h); err != nil {
+		if transcript, err = transcripts.TranscriptPath(agent, h); err != nil && !errors.Is(err, transcripts.ErrNoTranscript) {
 			return err
 		}
+	}
+	// The agent writes no transcript for a session closed before its first message
+	// (or an omp --no-session run): nothing to summarize, so do not retry it.
+	if _, err := os.Stat(transcript); transcript == "" || errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(logw, "recallmem: session %s: skipped, no transcript was written\n", h.SessionID)
+		return state.MarkDone(statePath, h.SessionID)
 	}
 	// Checkpoints may have summarized the start of the session. Then only the rest is read,
 	// and it is merged into the saved session summary.

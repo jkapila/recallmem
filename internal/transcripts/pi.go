@@ -60,7 +60,7 @@ func PiSessionPath(agent, id string) (string, error) {
 	}
 	matches, _ := filepath.Glob(filepath.Join(home, sub, "agent", "sessions", "*", "*_"+id+".jsonl"))
 	if len(matches) == 0 {
-		return "", fmt.Errorf("no %s session file for %s", agent, id)
+		return "", fmt.Errorf("no %s session file for %s: %w", agent, id, ErrNoTranscript)
 	}
 	return matches[0], nil
 }

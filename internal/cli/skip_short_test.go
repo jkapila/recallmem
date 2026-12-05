@@ -82,3 +82,25 @@ func TestBriefHeadingsDemotedUnderProjectBrief(t *testing.T) {
 		t.Fatalf("inject =\n%q\nwant\n%q", got, want)
 	}
 }
+
+func TestMissingTranscriptAtEndIsMarkedDone(t *testing.T) {
+	fake, srv := newFakeServers(t, validSummary)
+	statePath := isolateEnv(t, srv.URL, srv.URL)
+
+	var out, errOut bytes.Buffer
+	missing := filepath.Join(t.TempDir(), "never-written.jsonl")
+	args := []string{"summarize-run", "--agent", "claude", "--session", "s-none", "--cwd", "/work/demo", "--transcript", missing}
+	if code := Run(args, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("summarize-run = %d, stderr=%s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "session s-none: skipped, no transcript was written") {
+		t.Fatalf("no skip line in log: %q", errOut.String())
+	}
+	if fake.llmCalls != 0 {
+		t.Fatalf("a missing transcript reached the LLM %d times", fake.llmCalls)
+	}
+	done, _ := state.LoadState(statePath)
+	if _, ok := done["s-none"]; !ok {
+		t.Fatal("a session with no transcript should be marked done, not retried")
+	}
+}

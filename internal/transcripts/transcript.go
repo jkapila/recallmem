@@ -4,6 +4,7 @@ package transcripts
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -161,6 +162,9 @@ func appendTurn(turns []Turn, role, text string) []Turn {
 	return append(turns, Turn{Role: role, Text: text})
 }
 
+// ErrNoTranscript means the agent never wrote a transcript for the session.
+var ErrNoTranscript = errors.New("no transcript")
+
 // TranscriptPath returns the hook's transcript_path when set, otherwise the
 // default location for the agent.
 func TranscriptPath(agent string, h agents.HookInput) (string, error) {
@@ -183,7 +187,7 @@ func TranscriptPath(agent string, h agents.HookInput) (string, error) {
 		if len(matches) > 0 {
 			return matches[0], nil
 		}
-		return "", fmt.Errorf("no codex rollout for session %s", h.SessionID)
+		return "", fmt.Errorf("no codex rollout for session %s: %w", h.SessionID, ErrNoTranscript)
 	}
 	return "", fmt.Errorf("unknown agent %q", agent)
 }
