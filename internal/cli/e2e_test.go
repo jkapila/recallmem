@@ -284,18 +284,96 @@ func TestInjectEndToEnd(t *testing.T) {
 	if code := Run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
 		t.Fatalf("inject = %d, stderr=%s", code, errOut.String())
 	}
-	if out.String() != demoInject {
-		t.Fatalf("stdout = %q\nwant   %q", out.String(), demoInject)
+	reply := claudeHookReply(t, out.String())
+	if got := reply.HookSpecificOutput.AdditionalContext; got != demoInject {
+		t.Fatalf("additionalContext = %q\nwant             %q", got, demoInject)
+	}
+	if !strings.HasPrefix(reply.SystemMessage, "RecallMem: ") || strings.Contains(reply.SystemMessage, "\n") {
+		t.Fatalf("systemMessage must be one line: %q", reply.SystemMessage)
 	}
 	saved, err := os.ReadFile(lastInjectFile(t, "claude"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(saved) != demoInject {
-		t.Fatalf("last-inject file = %q, want exactly the printed text", saved)
+		t.Fatalf("last-inject file = %q, want the plain context text", saved)
 	}
 	if strings.Contains(errOut.String(), "tokens (") {
 		t.Fatalf("inject must print only the context, stderr = %q", errOut.String())
+	}
+}
+
+// claudeHookOutput is Claude Code's SessionStart hook JSON.
+type claudeHookOutput struct {
+	SystemMessage      string `json:"systemMessage"`
+	HookSpecificOutput struct {
+		HookEventName     string `json:"hookEventName"`
+		AdditionalContext string `json:"additionalContext"`
+	} `json:"hookSpecificOutput"`
+}
+
+// claudeHookReply decodes the hook JSON that inject printed.
+func claudeHookReply(t *testing.T, out string) claudeHookOutput {
+	t.Helper()
+	var reply claudeHookOutput
+	if err := json.Unmarshal([]byte(out), &reply); err != nil {
+		t.Fatalf("inject stdout is not hook JSON: %v\n%s", err, out)
+	}
+	return reply
+}
+
+// Claude Code gets one JSON object: the one-line notice the user sees and the full text
+// in the model's context, cut to 9500 characters. Nothing to inject prints nothing.
+func TestInjectClaudeHookJSON(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.recent = []map[string]any{
+		{"type": "session_summary", "title": "Session summary 01a240e9", "created_at": "2026-12-04 07:00:09",
+			"content": "Ended: 2026-12-04T07:00:00Z\n## Handoff\nResume with: run the failing tests\nCheck first: inspect the tree\n## Goal\nShip retry.\n## Next steps\nWrite tests.\n"},
+	}
+	isolateEnv(t, srv.URL, srv.URL)
+	claude := func(session string) string {
+		var out, errOut bytes.Buffer
+		in := strings.NewReader(`{"session_id":"` + session + `","cwd":"/work/demo"}`)
+		if code := Run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
+			t.Fatalf("inject = %d, stderr=%s", code, errOut.String())
+		}
+		return out.String()
+	}
+
+	reply := claudeHookReply(t, claude("s-notice"))
+	if reply.HookSpecificOutput.HookEventName != "SessionStart" {
+		t.Fatalf("hookEventName = %q, want SessionStart", reply.HookSpecificOutput.HookEventName)
+	}
+	if !strings.Contains(reply.SystemMessage, "last session 01a240e9") ||
+		!strings.Contains(reply.SystemMessage, "Resume: run the failing tests") ||
+		strings.Contains(reply.SystemMessage, "\n") {
+		t.Fatalf("systemMessage = %q, want one line with the last session and its Resume line", reply.SystemMessage)
+	}
+	if ctx := reply.HookSpecificOutput.AdditionalContext; !strings.Contains(ctx, "### Handoff\nResume with: run the failing tests") {
+		t.Fatalf("additionalContext lacks the handoff: %q", ctx)
+	}
+
+	// Over 9500 characters the context is cut, keeping the head and marking the cut.
+	appendConfig(t, "[inject]\nmax_bytes = 30000\nbrief_bytes = 20000\n")
+	fake.mu.Lock()
+	fake.recent = []map[string]any{
+		{"type": "project_brief", "title": "Project brief: demo", "content": "## Overall goal\n" + strings.Repeat("x", 11000) + "\n"},
+	}
+	fake.mu.Unlock()
+	ctx := claudeHookReply(t, claude("s-long")).HookSpecificOutput.AdditionalContext
+	if n := len([]rune(ctx)); n > 9500 {
+		t.Fatalf("additionalContext is %d characters, want <= 9500", n)
+	}
+	if !strings.HasPrefix(ctx, "## Project brief\n") || !strings.HasSuffix(ctx, " (trimmed)") {
+		t.Fatalf("cut context must keep the head and mark the cut: %q...%q", ctx[:32], ctx[len(ctx)-32:])
+	}
+
+	// Nothing to inject prints nothing at all, never empty or partial JSON.
+	fake.mu.Lock()
+	fake.recent = []map[string]any{{"type": "session_summary", "title": "Session summary", "content": "no sections in this summary"}}
+	fake.mu.Unlock()
+	if out := claude("s-empty"); out != "" {
+		t.Fatalf("stdout = %q, want nothing", out)
 	}
 }
 

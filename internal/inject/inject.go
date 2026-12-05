@@ -24,11 +24,16 @@ import (
 const (
 	SectionBytes = 1200        // cap for each of the Handoff, Goal and Next steps texts (not configurable)
 	trimmedMark  = "(trimmed)" // shown where a section was cut
+
+	claudeContextRunes = 9500 // Claude Code caps hook strings at 10,000 characters
+	claudeNoticeRunes  = 200  // one line shown to the user; only the context reaches the model
+	claudeResumeRunes  = 120  // cap on the Resume line in that notice
 )
 
-// CmdInject prints the session-start context for the hook's project to stdout.
-// It also writes exactly that text to the agent's last-inject file. If engram is
-// down or has nothing, it prints nothing and exits 0.
+// CmdInject prints the session-start context for the hook's project to stdout: Claude
+// Code hook JSON for claude, Antigravity's injectSteps JSON for antigravity, plain text
+// otherwise. It also writes exactly the context text to the agent's last-inject file. If
+// engram is down or has nothing, it prints nothing and exits 0.
 func CmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("inject", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -46,21 +51,29 @@ func CmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cfg, mode := injectConfig(stderr, "recallmem inject")
-	out, _, err := buildInject(store.NewEngram(3*time.Second), h.CWD, cfg, mode, stderr)
+	out, notice, _, err := buildInject(store.NewEngram(3*time.Second), h.CWD, cfg, mode, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 	}
 	if err := writeLastInject(*agent, out); err != nil {
 		fmt.Fprintln(stderr, "recallmem inject: last-inject file:", err)
 	}
-	if *agent == agents.AgentAntigravity {
+	switch *agent {
+	case agents.AgentAntigravity:
 		// Antigravity has no SessionEnd, so the session-start sweep summarizes what finished.
 		fmt.Fprint(stdout, injectJSON(out))
 		summarize.LaunchSweep(h.CWD, stderr)
-		summarize.LaunchCatchUp(h.SessionID, stderr)
-		return 0
+	case agents.AgentClaude:
+		// Claude Code shows systemMessage to the user and puts additionalContext in the
+		// model's context. Empty output prints nothing, and a failed marshal no partial JSON.
+		if reply, jerr := claudeHookJSON(notice, out); jerr != nil {
+			fmt.Fprintln(stderr, "recallmem inject:", jerr)
+		} else {
+			fmt.Fprint(stdout, reply)
+		}
+	default:
+		fmt.Fprint(stdout, out)
 	}
-	fmt.Fprint(stdout, out)
 	summarize.LaunchCatchUp(h.SessionID, stderr) // sessions that ended without their end event
 	return 0
 }
@@ -83,7 +96,7 @@ func CmdShow(args []string, stdout, stderr io.Writer) int {
 		*cwd = wd
 	}
 	cfg := LoadConfigOrDefault(stderr, "recallmem show")
-	out, dropped, err := buildInject(store.NewEngram(3*time.Second), *cwd, cfg, firstRunPreview, stderr)
+	out, _, dropped, err := buildInject(store.NewEngram(3*time.Second), *cwd, cfg, firstRunPreview, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem show:", err)
 		return 1
@@ -102,30 +115,31 @@ func CmdShow(args []string, stdout, stderr io.Writer) int {
 }
 
 // buildInject asks engram for the project of cwd and renders the session-start
-// text. It also returns how many recent titles were cut to fit the budget. A project
-// with no observations and no local brief is new: it gets the first-session block.
-func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMode, logw io.Writer) (string, int, error) {
+// text. It also returns Claude's one-line notice for that text and how many recent
+// titles were cut to fit the budget. A project with no observations and no local
+// brief is new: it gets the first-session block.
+func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMode, logw io.Writer) (string, string, int, error) {
 	project, err := eng.ProjectFor(cwd)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	obs, err := eng.RecentObservations(project, store.RecentFetchLimit)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	// Engram may have lost the brief (it reads only its newest rows); the local copy fills in.
 	if brief.NewestBrief(obs) == "" {
 		local, lerr := brief.ReadLocalBrief(project)
 		if len(obs) == 0 && local == "" && lerr == nil && mode != firstRunOff {
 			text, err := firstRunText(project, cwd, cfg, mode, logw)
-			return text, 0, err
+			return text, claudeNotice(nil, text), 0, err
 		}
 		if local != "" {
 			obs = append([]store.Observation{{Type: store.BriefType, Content: local}}, obs...)
 		}
 	}
 	out, dropped := renderInjectWith(obs, cfg, RepoNowLine(cwd))
-	return out, dropped, nil
+	return out, claudeNotice(obs, out), dropped, nil
 }
 
 // injectConfig loads the config for the inject hook. A broken config is reported and
@@ -231,15 +245,20 @@ func latestSessionSummary(obs []store.Observation) (store.Observation, bool) {
 		if !haveSummary {
 			latest, haveSummary = o, true
 		}
-		at, ok := summaryEndedAt(o.Content)
-		if !ok {
-			at, ok = observationTime(o.CreatedAt)
-		}
-		if ok && (!haveTime || at.After(latestAt)) {
+		if at, ok := summaryEnded(o); ok && (!haveTime || at.After(latestAt)) {
 			latest, latestAt, haveTime = o, at, true
 		}
 	}
 	return latest, haveSummary
+}
+
+// summaryEnded is when the session ended: the summary's "Ended:" line, or its
+// creation time when that line is missing.
+func summaryEnded(o store.Observation) (time.Time, bool) {
+	if at, ok := summaryEndedAt(o.Content); ok {
+		return at, true
+	}
+	return observationTime(o.CreatedAt)
 }
 
 func summaryEndedAt(content string) (time.Time, bool) {
@@ -346,6 +365,63 @@ func ResumeLine(handoff string) string {
 	return ""
 }
 
+// claudeNotice builds the one-line notice Claude Code shows to the user while the full
+// text goes to the model's context: "RecallMem: brief 6.2 KB · last session 01a240e9
+// (ended 2h ago) · Resume: <prompt>". A part is dropped when its data is missing; with
+// no parts at all the notice reports how much memory was loaded.
+func claudeNotice(obs []store.Observation, out string) string {
+	var parts []string
+	if b := brief.NewestBrief(obs); b != "" {
+		parts = append(parts, fmt.Sprintf("brief %.1f KB", float64(len(b))/1024))
+	}
+	if o, ok := latestSessionSummary(obs); ok {
+		part := "last session"
+		if id := summaryShortID(o.Title); id != "" {
+			part += " " + id
+		}
+		if at, ok := summaryEnded(o); ok {
+			part += " (ended " + ago(state.Now().Sub(at)) + ")"
+		}
+		parts = append(parts, part)
+		handoff, _, _ := SummarySections(o.Content)
+		if resume := ResumeLine(handoff); resume != "" {
+			parts = append(parts, "Resume: "+CutRunes(resume, claudeResumeRunes))
+		}
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("RecallMem: %.1f KB of project memory loaded", float64(len(out))/1024)
+	}
+	return CutRunes("RecallMem: "+strings.Join(parts, " · "), claudeNoticeRunes)
+}
+
+// summaryShortID is the session id in a "Session summary 01a240e9" title, or ""
+// for older titles ("Session summary: <project>") that name no session.
+func summaryShortID(title string) string {
+	rest, ok := strings.CutPrefix(title, "Session summary ")
+	if !ok {
+		return ""
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" || strings.ContainsAny(rest, " \t:") {
+		return ""
+	}
+	return rest
+}
+
+// ago formats an age for the notice: "2h ago".
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d/time.Minute))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
+	}
+}
+
 // MemoryLine formats one observation as "- [type] title (YYYY-MM-DD)".
 // Newlines in the title are flattened so each memory stays on one line.
 func MemoryLine(o store.Observation) string {
@@ -356,7 +432,7 @@ func MemoryLine(o store.Observation) string {
 	return line
 }
 
-// writeLastInject records exactly what inject printed, so a human can check it.
+// writeLastInject records the session-start text, so a human can check it.
 func writeLastInject(agent, text string) error {
 	path, err := config.UserDir("XDG_STATE_HOME", filepath.Join(".local", "state"), "recallmem", "last-inject-"+agent+".md")
 	if err != nil {
@@ -384,4 +460,42 @@ func injectJSON(text string) string {
 		return "{}"
 	}
 	return buf.String()
+}
+
+// claudeHookJSON wraps the session-start text in Claude Code's SessionStart reply:
+// {"systemMessage":"<notice>","hookSpecificOutput":{"hookEventName":"SessionStart",
+// "additionalContext":"<text>"}}. The context is cut to claudeContextRunes characters.
+// Empty text gives "" and no reply. The reply is always built with encoding/json:
+// Claude Code drops output that starts with "{" and does not parse.
+func claudeHookJSON(notice, text string) (string, error) {
+	if text == "" {
+		return "", nil
+	}
+	type hookSpecificOutput struct {
+		HookEventName     string `json:"hookEventName"`
+		AdditionalContext string `json:"additionalContext"`
+	}
+	type reply struct {
+		SystemMessage      string             `json:"systemMessage"`
+		HookSpecificOutput hookSpecificOutput `json:"hookSpecificOutput"`
+	}
+	data, err := json.Marshal(reply{
+		SystemMessage: notice,
+		HookSpecificOutput: hookSpecificOutput{
+			HookEventName:     "SessionStart",
+			AdditionalContext: cutRunesMarked(text, claudeContextRunes),
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(data) + "\n", nil
+}
+
+// cutRunesMarked cuts s to n characters, keeping the head, and marks the cut.
+func cutRunesMarked(s string, n int) string {
+	if r := []rune(s); len(r) <= n {
+		return s
+	}
+	return CutRunes(s, n-len(trimmedMark)-1) + " " + trimmedMark
 }

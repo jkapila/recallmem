@@ -23,7 +23,8 @@ func firstRunDay(t *testing.T) {
 	t.Cleanup(func() { state.Now = old })
 }
 
-// injectOut runs the inject hook for a folder and returns its stdout and stderr.
+// injectOut runs the inject hook for a folder and returns the context it added and
+// stderr. Claude Code gets hook JSON; the tests want the plain context text.
 func injectOut(t *testing.T, cwd string) (string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -31,7 +32,10 @@ func injectOut(t *testing.T, cwd string) (string, string) {
 	if code := Run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
 		t.Fatalf("inject = %d, stderr=%s", code, errOut.String())
 	}
-	return out.String(), errOut.String()
+	if out.Len() == 0 {
+		return "", errOut.String()
+	}
+	return claudeHookReply(t, out.String()).HookSpecificOutput.AdditionalContext, errOut.String()
 }
 
 func projectsFile(t *testing.T) string {

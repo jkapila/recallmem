@@ -109,10 +109,11 @@ func TestInjectShowsRepoBlockAfterBrief(t *testing.T) {
 	if code := Run([]string{"inject", "--agent", "claude"}, in, &out, &errOut); code != 0 {
 		t.Fatalf("inject = %d, stderr=%s", code, errOut.String())
 	}
-	brief := strings.Index(out.String(), "## Project brief")
-	repo := strings.Index(out.String(), "## Repo now\n")
+	text := claudeHookReply(t, out.String()).HookSpecificOutput.AdditionalContext
+	brief := strings.Index(text, "## Project brief")
+	repo := strings.Index(text, "## Repo now\n")
 	if brief < 0 || repo < brief {
-		t.Fatalf("Repo now must follow the brief:\n%s", out.String())
+		t.Fatalf("Repo now must follow the brief:\n%s", text)
 	}
 	// The block never goes to the LLM.
 	fake.mu.Lock()
