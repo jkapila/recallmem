@@ -26,8 +26,9 @@ const (
 	trimmedMark  = "(trimmed)" // shown where a section was cut
 
 	claudeContextRunes = 9500 // Claude Code caps hook strings at 10,000 characters
-	claudeNoticeRunes  = 200  // one line shown to the user; only the context reaches the model
-	claudeResumeRunes  = 120  // cap on the Resume line in that notice
+	claudeNoticeRunes  = 700  // Claude Code notice shown to the user
+	claudeResumeRunes  = 160  // cap on each Handoff line in that notice
+	claudeGoalRunes    = 120  // cap on the Goal line in that notice
 )
 
 // CmdInject prints the session-start context for the hook's project to stdout: Claude
@@ -355,25 +356,31 @@ func SummarySections(content string) (handoff, goal, next string) {
 	return handoff, goal, next
 }
 
-// ResumeLine returns the text following "Resume with:" in a Handoff section.
-func ResumeLine(handoff string) string {
+// handoffLine returns the text following label in a Handoff section.
+func handoffLine(handoff, label string) string {
+	prefix := label + ":"
 	for _, line := range strings.Split(handoff, "\n") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "Resume with:"); ok {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
 			return strings.TrimSpace(value)
 		}
 	}
 	return ""
 }
 
-// claudeNotice builds the one-line notice Claude Code shows to the user while the full
-// text goes to the model's context: "RecallMem: brief 6.2 KB · last session 01a240e9
-// (ended 2h ago) · Resume: <prompt>". A part is dropped when its data is missing; with
-// no parts at all the notice reports how much memory was loaded.
+// ResumeLine returns the text following "Resume with:" in a Handoff section.
+func ResumeLine(handoff string) string {
+	return handoffLine(handoff, "Resume with")
+}
+
+// claudeNotice builds the multi-line notice Claude Code shows to the user while the full
+// text goes to the model's context. Missing parts are dropped; with no parts at all the
+// notice reports how much memory was loaded. The complete notice is capped at 700 runes.
 func claudeNotice(obs []store.Observation, out string) string {
 	var parts []string
 	if b := brief.NewestBrief(obs); b != "" {
 		parts = append(parts, fmt.Sprintf("brief %.1f KB", float64(len(b))/1024))
 	}
+	var details []string
 	if o, ok := latestSessionSummary(obs); ok {
 		part := "last session"
 		if id := summaryShortID(o.Title); id != "" {
@@ -383,15 +390,25 @@ func claudeNotice(obs []store.Observation, out string) string {
 			part += " (ended " + ago(state.Now().Sub(at)) + ")"
 		}
 		parts = append(parts, part)
-		handoff, _, _ := SummarySections(o.Content)
-		if resume := ResumeLine(handoff); resume != "" {
-			parts = append(parts, "Resume: "+CutRunes(resume, claudeResumeRunes))
+		handoff, goal, _ := SummarySections(o.Content)
+		for _, item := range []struct{ label, value string }{
+			{"Resume", handoffLine(handoff, "Resume with")},
+			{"Check first", handoffLine(handoff, "Check first")},
+		} {
+			if item.value != "" {
+				details = append(details, fmt.Sprintf("  %-12s %s", item.label+":", CutRunes(item.value, claudeResumeRunes)))
+			}
+		}
+		goal = strings.TrimSpace(strings.SplitN(goal, "\n", 2)[0])
+		if goal != "" {
+			details = append(details, fmt.Sprintf("  %-12s %s", "Goal:", CutRunes(goal, claudeGoalRunes)))
 		}
 	}
 	if len(parts) == 0 {
 		return fmt.Sprintf("RecallMem: %.1f KB of project memory loaded", float64(len(out))/1024)
 	}
-	return CutRunes("RecallMem: "+strings.Join(parts, " · "), claudeNoticeRunes)
+	lines := append([]string{"RecallMem · " + strings.Join(parts, " · ")}, details...)
+	return CutRunes(strings.Join(lines, "\n"), claudeNoticeRunes)
 }
 
 // summaryShortID is the session id in a "Session summary 01a240e9" title, or ""

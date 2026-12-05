@@ -288,8 +288,12 @@ func TestInjectEndToEnd(t *testing.T) {
 	if got := reply.HookSpecificOutput.AdditionalContext; got != demoInject {
 		t.Fatalf("additionalContext = %q\nwant             %q", got, demoInject)
 	}
-	if !strings.HasPrefix(reply.SystemMessage, "RecallMem: ") || strings.Contains(reply.SystemMessage, "\n") {
-		t.Fatalf("systemMessage must be one line: %q", reply.SystemMessage)
+	if !strings.HasPrefix(reply.SystemMessage, "RecallMem · ") || strings.Contains(reply.SystemMessage, "\n  Resume:") ||
+		!strings.Contains(reply.SystemMessage, "\n  Goal:        Ship retry.") {
+		t.Fatalf("systemMessage = %q, want the first line and Goal but no Resume line", reply.SystemMessage)
+	}
+	if n := len([]rune(reply.SystemMessage)); n > 700 {
+		t.Fatalf("systemMessage is %d runes, want <= 700", n)
 	}
 	saved, err := os.ReadFile(lastInjectFile(t, "claude"))
 	if err != nil {
@@ -345,12 +349,27 @@ func TestInjectClaudeHookJSON(t *testing.T) {
 		t.Fatalf("hookEventName = %q, want SessionStart", reply.HookSpecificOutput.HookEventName)
 	}
 	if !strings.Contains(reply.SystemMessage, "last session 01a240e9") ||
-		!strings.Contains(reply.SystemMessage, "Resume: run the failing tests") ||
-		strings.Contains(reply.SystemMessage, "\n") {
-		t.Fatalf("systemMessage = %q, want one line with the last session and its Resume line", reply.SystemMessage)
+		!strings.Contains(reply.SystemMessage, "\n  Resume:      run the failing tests") ||
+		!strings.Contains(reply.SystemMessage, "\n  Check first: inspect the tree") ||
+		!strings.Contains(reply.SystemMessage, "\n  Goal:        Ship retry.") {
+		t.Fatalf("systemMessage = %q, want session, Resume, Check first, and Goal lines", reply.SystemMessage)
+	}
+	if n := len([]rune(reply.SystemMessage)); n > 700 {
+		t.Fatalf("systemMessage is %d runes, want <= 700", n)
 	}
 	if ctx := reply.HookSpecificOutput.AdditionalContext; !strings.Contains(ctx, "### Handoff\nResume with: run the failing tests") {
 		t.Fatalf("additionalContext lacks the handoff: %q", ctx)
+	}
+	// Without a Handoff (or Goal), no detail lines follow the session line.
+	fake.mu.Lock()
+	fake.recent = []map[string]any{
+		{"type": "session_summary", "title": "Session summary no-handoff", "created_at": "2026-12-04 07:00:09",
+			"content": "## Next steps\nWrite tests.\n"},
+	}
+	fake.mu.Unlock()
+	notice := claudeHookReply(t, claude("s-no-handoff")).SystemMessage
+	if strings.Contains(notice, "\n") {
+		t.Fatalf("systemMessage without Handoff = %q, want only line 1", notice)
 	}
 
 	// Over 9500 characters the context is cut, keeping the head and marking the cut.
@@ -368,6 +387,17 @@ func TestInjectClaudeHookJSON(t *testing.T) {
 		t.Fatalf("cut context must keep the head and mark the cut: %q...%q", ctx[:32], ctx[len(ctx)-32:])
 	}
 
+	// Long summary details are individually cut and the whole notice stays under its cap.
+	fake.mu.Lock()
+	fake.recent = []map[string]any{
+		{"type": "session_summary", "title": "Session summary long", "created_at": "2026-12-04 07:00:09",
+			"content": "## Handoff\nResume with: " + strings.Repeat("r", 200) + "\nCheck first: " + strings.Repeat("c", 200) + "\n## Goal\n" + strings.Repeat("g", 200) + "\n"},
+	}
+	fake.mu.Unlock()
+	longNotice := claudeHookReply(t, claude("s-long-notice")).SystemMessage
+	if n := len([]rune(longNotice)); n > 700 {
+		t.Fatalf("long systemMessage is %d runes, want <= 700", n)
+	}
 	// Nothing to inject prints nothing at all, never empty or partial JSON.
 	fake.mu.Lock()
 	fake.recent = []map[string]any{{"type": "session_summary", "title": "Session summary", "content": "no sections in this summary"}}
