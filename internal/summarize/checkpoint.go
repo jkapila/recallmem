@@ -412,6 +412,10 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 	if err != nil {
 		return err
 	}
+	transcriptInfo, err := os.Stat(transcript)
+	if err != nil {
+		return err
+	}
 	turns, err := transcripts.ParseTranscript(agent, bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -442,6 +446,7 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 	if err != nil {
 		return err
 	}
+	summary = withEnded(summary, transcriptInfo.ModTime())
 	if err := eng.SaveSummary(h.SessionID, project, h.CWD, summary); err != nil {
 		return err
 	}

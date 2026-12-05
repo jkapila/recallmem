@@ -152,10 +152,10 @@ func LoadConfigOrDefault(stderr io.Writer, who string) config.Config {
 	return cfg
 }
 
-// RenderInject builds "Project brief" first, then "Last session" from the newest
-// session summary, then "Recent memory" from the newest observation titles
-// other than summaries and the brief. Over budget, recent titles are cut first
-// and "(trimmed)" marks the cut. It returns the text and the number of titles cut.
+// RenderInject builds "Project brief" first, then "Last session" from the session
+// summary with the latest Ended time (or observation time), then "Recent memory" from
+// the newest observation titles other than summaries and the brief. Over budget, recent
+// titles are cut first and "(trimmed)" marks the cut.
 func RenderInject(obs []store.Observation, cfg config.Config) (string, int) {
 	return renderInjectWith(obs, cfg, "")
 }
@@ -170,10 +170,7 @@ func renderInjectWith(obs []store.Observation, cfg config.Config, repo string) (
 	if repo != "" {
 		head = append(head, strings.TrimSuffix(repo, "\n"), "")
 	}
-	for _, o := range obs {
-		if o.Type != store.SessionSummaryType {
-			continue
-		}
+	if o, ok := latestSessionSummary(obs); ok {
 		goal, next := SummarySections(o.Content)
 		if goal != "" || next != "" {
 			head = append(head, "## Last session")
@@ -184,7 +181,6 @@ func renderInjectWith(obs []store.Observation, cfg config.Config, repo string) (
 				head = append(head, "### Next steps", next, "")
 			}
 		}
-		break
 	}
 	var recent []string
 	for _, o := range obs {
@@ -219,6 +215,49 @@ func renderInjectWith(obs []store.Observation, cfg config.Config, repo string) (
 		n++
 	}
 	return kept + trimmedMark + "\n", len(recent) - n
+}
+
+func latestSessionSummary(obs []store.Observation) (store.Observation, bool) {
+	var latest store.Observation
+	var latestAt time.Time
+	haveSummary, haveTime := false, false
+	for _, o := range obs {
+		if o.Type != store.SessionSummaryType {
+			continue
+		}
+		if !haveSummary {
+			latest, haveSummary = o, true
+		}
+		at, ok := summaryEndedAt(o.Content)
+		if !ok {
+			at, ok = observationTime(o.CreatedAt)
+		}
+		if ok && (!haveTime || at.After(latestAt)) {
+			latest, latestAt, haveTime = o, at, true
+		}
+	}
+	return latest, haveSummary
+}
+
+func summaryEndedAt(content string) (time.Time, bool) {
+	line, _, _ := strings.Cut(content, "\n")
+	const prefix = "Ended: "
+	if !strings.HasPrefix(line, prefix) {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimPrefix(line, prefix))
+	return at, err == nil
+}
+
+func observationTime(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	for _, layout := range []string{time.RFC3339Nano, time.DateTime, "2006-01-02"} {
+		at, err := time.Parse(layout, value)
+		if err == nil {
+			return at, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // joinBlocks joins lines with newlines and ends with one newline. A "" line

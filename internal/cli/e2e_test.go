@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jkapila/recallmem/internal/brief"
 	"github.com/jkapila/recallmem/internal/config"
@@ -207,8 +208,9 @@ func TestSummarizeRunEndToEnd(t *testing.T) {
 		t.Fatalf("observations = %d, want the summary and the brief", len(fake.observations))
 	}
 	obs := fake.observations[0]
+	content := fmt.Sprint(obs["content"])
 	if obs["topic_key"] != "recallmem/session/s-claude-1" || obs["project"] != "demo" ||
-		!strings.HasPrefix(fmt.Sprint(obs["content"]), "## Goal\nAdd retry.\n") || obs["session_id"] != "s-claude-1" {
+		!strings.HasPrefix(content, "Ended: ") || !strings.Contains(content, "\n## Goal\nAdd retry.\n") || obs["session_id"] != "s-claude-1" {
 		t.Errorf("observation = %v", obs)
 	}
 }
@@ -380,7 +382,8 @@ func closedURL(t *testing.T) string {
 func TestSummaryPromptAsksForFixedSectionsAndTags(t *testing.T) {
 	fake, srv := newFakeServers(t, "## Goal\nShip retry.\n## Investigated\n- read retry.go\n## Learned\n- [gotcha] timeouts are 3 s\n## Next steps\n- write tests\n")
 	isolateEnv(t, srv.URL, srv.URL)
-	runSummarize(t, "s-1", claudeTranscript(t, "add retry"))
+	transcript := claudeTranscript(t, "add retry")
+	runSummarize(t, "s-1", transcript)
 
 	fake.mu.Lock()
 	body := fake.llmBody
@@ -399,7 +402,16 @@ func TestSummaryPromptAsksForFixedSectionsAndTags(t *testing.T) {
 	if len(obs) != 1 {
 		t.Fatalf("summaries saved = %d", len(obs))
 	}
-	goal, next := inject.SummarySections(obs[0]["content"].(string))
+	content := obs[0]["content"].(string)
+	info, err := os.Stat(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endedLine := "Ended: " + info.ModTime().UTC().Format(time.RFC3339) + "\n"
+	if !strings.HasPrefix(content, endedLine) {
+		t.Fatalf("summary Ended metadata = %q, want prefix %q", content, endedLine)
+	}
+	goal, next := inject.SummarySections(content)
 	if goal != "Ship retry." || next != "- write tests" {
 		t.Fatalf("goal=%q next=%q", goal, next)
 	}

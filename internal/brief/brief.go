@@ -70,15 +70,54 @@ func NewestBrief(obs []store.Observation) string {
 	return ""
 }
 
-// currentBrief reads the project's brief from engram, or from the local copy
-// when engram has none in its newest rows. Engram's type filter does not work,
-// so the type is matched here.
+// currentBrief reads the project's brief from engram or the local copy, and its update time.
 func currentBrief(eng store.Store, project string) (string, error) {
+	content, _, err := currentBriefWithTime(eng, project)
+	return content, err
+}
+
+func currentBriefWithTime(eng store.Store, project string) (string, time.Time, error) {
 	obs, err := eng.RecentObservations(project, store.RecentFetchLimit)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	return briefFromObs(obs, project)
+	content, err := briefFromObs(obs, project)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return content, briefLastUpdated(obs, project), nil
+}
+
+func briefLastUpdated(obs []store.Observation, project string) time.Time {
+	var latest time.Time
+	if path, err := BriefFile(project); err == nil {
+		if info, err := os.Stat(path); err == nil {
+			latest = info.ModTime()
+		}
+	}
+	for _, o := range obs {
+		if o.Type != store.BriefType {
+			continue
+		}
+		for _, value := range []string{o.UpdatedAt, o.CreatedAt} {
+			if at, ok := briefTimestamp(value); ok && at.After(latest) {
+				latest = at
+			}
+		}
+		break
+	}
+	return latest
+}
+
+func briefTimestamp(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	for _, layout := range []string{time.RFC3339Nano, time.DateTime, "2006-01-02"} {
+		at, err := time.Parse(layout, value)
+		if err == nil {
+			return at, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // briefFromObs returns the newest brief in obs, falling back to the local copy.
@@ -207,16 +246,30 @@ func writeBrief(ctx context.Context, cfg config.Config, eng store.Store, project
 // UpdateBrief merges a new session summary into the project brief. It is called
 // after the summary is saved; an error here does not undo the summary.
 func UpdateBrief(ctx context.Context, cfg config.Config, eng store.Store, project, cwd, summary string, logw io.Writer) error {
-	old, err := currentBrief(eng, project)
+	old, updatedAt, err := currentBriefWithTime(eng, project)
 	if err != nil {
 		return err
 	}
 	if old == "" {
 		old = "(none)"
 	}
-	input := "CURRENT BRIEF:\n" + old + "\n\nNEW SESSION SUMMARY (newest, " + state.Now().Format("2006-01-02") + "):\n" + summary
+	input := "CURRENT BRIEF:\n" + old + "\n\nNEW SESSION SUMMARY (newest, " + state.Now().Format("2006-01-02") + "):\n"
+	if endedAt, ok := sessionEndedAt(summary); ok && !updatedAt.IsZero() && endedAt.Before(updatedAt) {
+		input += "NOTE: this session ended before the current brief was last updated. Add facts that are missing, never revert or override newer facts in the brief.\n"
+	}
+	input += summary
 	_, err = writeBrief(ctx, cfg, eng, project, cwd, input, logw)
 	return err
+}
+
+func sessionEndedAt(summary string) (time.Time, bool) {
+	line, _, _ := strings.Cut(summary, "\n")
+	const prefix = "Ended: "
+	if !strings.HasPrefix(line, prefix) {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimPrefix(line, prefix))
+	return at, err == nil
 }
 
 // dateOf is the YYYY-MM-DD part of an observation's created_at, or "unknown date".

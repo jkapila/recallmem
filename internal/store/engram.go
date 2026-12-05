@@ -85,6 +85,7 @@ type Observation struct {
 	Title     string `json:"title"`
 	Content   string `json:"content"`
 	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // RecentObservations returns the project's newest observations of every type,

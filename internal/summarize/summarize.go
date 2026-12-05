@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jkapila/recallmem/internal/agents"
@@ -87,9 +88,13 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 	}
 	// The agent writes no transcript for a session closed before its first message
 	// (or an omp --no-session run): nothing to summarize, so do not retry it.
-	if _, err := os.Stat(transcript); transcript == "" || errors.Is(err, fs.ErrNotExist) {
+	transcriptInfo, statErr := os.Stat(transcript)
+	if transcript == "" || errors.Is(statErr, fs.ErrNotExist) {
 		fmt.Fprintf(logw, "recallmem: session %s: skipped, no transcript was written\n", h.SessionID)
 		return state.MarkDone(statePath, h.SessionID)
+	}
+	if statErr != nil {
+		return statErr
 	}
 	// Checkpoints may have summarized the start of the session. Then only the rest is read,
 	// and it is merged into the saved session summary.
@@ -141,6 +146,7 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 	if err != nil {
 		return err
 	}
+	summary = withEnded(summary, transcriptInfo.ModTime())
 	if err := eng.SaveSummary(h.SessionID, project, h.CWD, summary); err != nil {
 		return err
 	}
@@ -204,6 +210,20 @@ func mergeSummary(ctx context.Context, cfg config.Config, sessionID, prev string
 		user = "CURRENT SUMMARY:\n" + prev + "\n\nNEW TRANSCRIPT:\n" + user
 	}
 	return llm.SectionReply(ctx, cfg, llm.SummarySet, system, user, cfg.MaxOutputTokens, logw)
+}
+
+// withEnded adds transcript timing metadata outside the model's control.
+func withEnded(summary string, at time.Time) string {
+	lines := strings.Split(summary, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "Ended: ") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	body := strings.TrimLeft(strings.Join(kept, "\n"), "\n")
+	return "Ended: " + at.UTC().Format(time.RFC3339) + "\n" + body
 }
 
 // mergePrompt is added to summaryPrompt when a previous summary is merged in.

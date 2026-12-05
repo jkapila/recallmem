@@ -180,11 +180,15 @@ func TestCheckpointIncrementalSliceOnly(t *testing.T) {
 		t.Fatalf("summary calls = %d, want 2", len(msgs))
 	}
 	second := msgs[1]
-	if !strings.HasPrefix(second, "CURRENT SUMMARY:\n## Goal\nAdd retry.\n") {
-		t.Fatalf("second call lacks the previous summary: %q", second)
+	if !strings.HasPrefix(second, "CURRENT SUMMARY:\nEnded: ") || !strings.Contains(second, "\n## Goal\nAdd retry.\n") {
+		t.Fatalf("second call lacks the previous summary metadata and content: %q", second)
 	}
 	if !strings.Contains(second, "beta-new-text") || strings.Contains(second, "alpha") {
 		t.Fatalf("second call must hold only the new slice: %q", second)
+	}
+	saved := observationsOfType(fake, store.SessionSummaryType)
+	if len(saved) != 2 || !strings.HasPrefix(saved[1]["content"].(string), "Ended: ") {
+		t.Fatalf("checkpointed summary lacks Ended metadata: %v", saved)
 	}
 }
 
@@ -280,7 +284,7 @@ func TestSessionEndAfterCheckpointSendsOnlyRemainder(t *testing.T) {
 
 	msgs := summaryUserMessages(t, fake)
 	last := msgs[len(msgs)-1]
-	if !strings.HasPrefix(last, "CURRENT SUMMARY:\n## Goal\nAdd retry.\n") || !strings.Contains(last, "beta-final-text") || strings.Contains(last, "alpha") {
+	if !strings.HasPrefix(last, "CURRENT SUMMARY:\nEnded: ") || !strings.Contains(last, "\n## Goal\nAdd retry.\n") || !strings.Contains(last, "beta-final-text") || strings.Contains(last, "alpha") {
 		t.Fatalf("session end request = %q", last)
 	}
 	obs := observationsOfType(fake, store.SessionSummaryType)

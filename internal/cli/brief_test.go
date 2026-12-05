@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jkapila/recallmem/internal/brief"
 	"github.com/jkapila/recallmem/internal/config"
@@ -92,6 +93,62 @@ func TestBriefCreatedThenUpdated(t *testing.T) {
 	}
 	if !strings.Contains(briefs[1]["content"].(string), "second pass") {
 		t.Fatalf("second brief content = %v", briefs[1]["content"])
+	}
+}
+
+func TestBriefMergeWarnsForSessionOlderThanBrief(t *testing.T) {
+	note := "NOTE: this session ended before the current brief was last updated. Add facts that are missing, never revert or override newer facts in the brief."
+	briefUpdated := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name     string
+		ended    time.Time
+		wantNote bool
+	}{
+		{name: "older session", ended: briefUpdated.Add(-24 * time.Hour), wantNote: true},
+		{name: "newer session", ended: briefUpdated.Add(24 * time.Hour), wantNote: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake, srv := newFakeServers(t, validSummary)
+			isolateEnv(t, srv.URL, srv.URL)
+
+			path, err := brief.BriefFile("demo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("## Overall goal\nCurrent brief.\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, briefUpdated, briefUpdated); err != nil {
+				t.Fatal(err)
+			}
+			fake.mu.Lock()
+			fake.recent = []map[string]any{{"type": store.BriefType, "title": "Project brief: demo",
+				"content": "## Overall goal\nCurrent brief.\n", "created_at": "2025-01-02T12:00:00Z"}}
+			fake.mu.Unlock()
+
+			transcript := claudeTranscript(t, "a transcript with enough text")
+			if err := os.Chtimes(transcript, tt.ended, tt.ended); err != nil {
+				t.Fatal(err)
+			}
+			runSummarize(t, tt.name, transcript)
+
+			fake.mu.Lock()
+			if len(fake.briefBodies) != 1 {
+				fake.mu.Unlock()
+				t.Fatalf("brief calls = %d, want 1", len(fake.briefBodies))
+			}
+			input := userContent(t, fake.briefBodies[0])
+			fake.mu.Unlock()
+			if got := strings.Contains(input, note); got != tt.wantNote {
+				t.Fatalf("stale-session note = %v, want %v; input:\n%s", got, tt.wantNote, input)
+			}
+			if tt.wantNote && strings.Index(input, note) > strings.Index(input, "Ended: ") {
+				t.Fatalf("stale-session note must precede the summary:\n%s", input)
+			}
+		})
 	}
 }
 

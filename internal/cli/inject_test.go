@@ -134,6 +134,22 @@ func TestRenderInjectLastSessionIsFirstSummary(t *testing.T) {
 	}
 }
 
+func TestRenderInjectPicksLatestEndedSession(t *testing.T) {
+	obs := []store.Observation{
+		{Type: store.SessionSummaryType, Title: "written last", CreatedAt: "2026-12-05T12:00:00Z",
+			Content: "Ended: 2026-12-01T12:00:00Z\n## Goal\nOlder session goal\n"},
+		{Type: store.SessionSummaryType, Title: "written earlier", CreatedAt: "2026-12-04T12:00:00Z",
+			Content: "Ended: 2026-12-03T12:00:00Z\n## Goal\nLatest session goal\n"},
+	}
+	out, _ := inject.RenderInject(obs, config.DefaultConfig())
+	if !strings.Contains(out, "### Goal\nLatest session goal\n") || strings.Contains(out, "Older session goal") {
+		t.Fatalf("Last session should use the latest Ended time: %q", out)
+	}
+	if strings.Contains(out, "Ended:") {
+		t.Fatalf("Ended metadata leaked into the injected sections: %q", out)
+	}
+}
+
 func TestRenderInjectCap(t *testing.T) {
 	long := strings.Repeat("word ", 300) // about 1500 bytes
 	obs := []store.Observation{{Type: "session_summary", Title: "s", CreatedAt: "2026-12-04 00:00:00",
