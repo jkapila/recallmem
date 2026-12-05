@@ -1,13 +1,19 @@
 # Status
 
-Snapshot for any agent (Claude, Codex, Antigravity) picking up this repo. Updated 2026-12-04.
+Snapshot for any agent (Claude, Codex, Antigravity) picking up this repo. Updated 2026-12-05.
 
 ## Current state
 
 - Go, standard library only, one binary (`cmd/recallmem` plus `internal/` packages; layout in AGENTS.md).
-- Local commits on `main`. Nothing is pushed. The user pushes.
+- Local commits on `main`; the user pushes. v0.1.2 is pushed and tagged.
 - Install after changes: `go build -o ~/.local/bin/recallmem ./cmd/recallmem` from the repo root. Never build `.`: the root is now a library package, so `go build -o ... .` exits 0 and writes an archive over the binary, which breaks every hook.
 - Tests: 194 top-level, all pass. Run `go test ./...` outside the Codex sandbox (httptest is blocked there).
+
+Recent commits:
+- `d8cd4da` fix(inject): Last session is selected by transcript end time (`Ended:`), not summary write time; catch-up covers sessions without an end event.
+- `4b1b326` feat(starter): merge into an existing brief, add `[starter] max_input_bytes` (default 131072), and record history use in the saved line and `summarize.log`.
+- `285a9ea` feat(summary): add Handoff and show it first in Last session.
+- In progress: Claude start notice using hook JSON with `systemMessage` and `additionalContext` (Handoff is implemented and shown first in Last session).
 
 Phases (docs/SPEC.md):
 - Phase 1 done: summarize, inject, brief, doctor, redaction, checkpoints, fading, init, Claude and Codex hooks.
@@ -17,7 +23,7 @@ Phases (docs/SPEC.md):
 Live tests:
 - Codex: inject works. Summary failed with 401 when the shell lacked OPENROUTER_API_KEY. The key is in ~/.zshrc; start agents from a fresh zsh.
 - Antigravity: inject works. A mid-run checkpoint was saved. The sweep summarizes at the next session start (AGY has no SessionEnd).
-- Claude Code: not hooked yet.
+- Claude Code: hook JSON session-start notice needs live confirmation.
 - omp and pi: built, never run live.
 
 ## Open items, in order

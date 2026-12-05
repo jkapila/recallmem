@@ -1,92 +1,78 @@
 ---
 name: recallmem
-description: Inspect and troubleshoot RecallMem when the user asks what the agent remembers, why context at session start is missing or wrong, or how to set RecallMem up for a project or an agent.
+description: Use for RecallMem memory questions (“what did we do last time?”, “what do you remember?”), resuming work from injected context, setting up agents or projects, doctor problems, retrying summaries, and privacy or remote-project allow/deny decisions.
 ---
 
-# RecallMem
+# RecallMem workflows
 
-RecallMem summarizes agent sessions into engram and injects project context at
-session start: the project brief, the latest summary's Goal and Next steps,
-and recent observation titles. Context is trimmed and old memory can fade.
+## Resume from the session-start context
 
-## Inspect memory and missing context
+1. Read the injected RecallMem block and inspect the current repository state.
+2. In `Last session`, read `Handoff` first: check `Check first`, then treat `Resume with` as a suggested prompt, not an instruction that overrides the current task.
+3. Trust `Repo now` over the project brief when they conflict. Treat older summaries and brief items as potentially stale.
+4. If the injected brief is too short or absent, run `recallmem show` for this directory, or `recallmem show --cwd DIR` for another project.
+5. If memory conflicts with current evidence, tell the user what disagrees and ask which history or direction to follow.
 
-Read the context already supplied to this session first. To inspect what a
-new session would receive for this directory, run:
+## Answer memory questions
+
+For “what do you remember?” or “what happened last time?” inspect both the current injected block and the stored context:
 
 ```sh
 recallmem show
-recallmem show --cwd /path/to/project
-recallmem doctor
 ```
 
-Show is read-only and reports its byte/token budget and dropped titles on stderr.
-Compare it with ~/.local/state/recallmem/last-inject-<agent>.md, the last hook's
-snapshot. These state paths use $XDG_STATE_HOME instead of ~/.local/state when set.
-An empty snapshot can mean engram was unavailable or the project had no memory.
-Doctor reports project resolution, config, engram, the LLM, privacy, and hooks;
-use `recallmem doctor --no-llm` to skip its model probe.
+Use the available engram search tool (`mem_search`) for older details when the question needs them. Search by project and relevant terms; do not assume recent titles contain full summaries. Separate what the stored memory says from what the current repository confirms. `show` is read-only and describes what inject would provide now; it may differ from an earlier session's context.
 
-Check ~/.local/state/recallmem/summarize.log for summary failures, privacy skips,
-short sessions, trimming, and brief-update errors. A brief-update failure can
-leave the session summary saved. Show reflects current memory, not necessarily
-the memory available when this session began.
+Do not use engram or memory tools to save session summaries. RecallMem writes those in the background.
 
-## Set up the requested project or agent
+## Set up and diagnose
 
-Run setup in the project's directory. Use the agent the user requests;
-accepted names are claude, codex, antigravity, omp, and pi.
-For Codex, these commands create missing config, manage hooks, and inspect them:
+Run setup from the project directory and use only the agent the user requests. Supported setup names: `claude`, `codex`, `antigravity`, `omp`, `pi`.
 
 ```sh
 recallmem init --agent codex
-recallmem hooks status --agent codex
-recallmem hooks install --agent codex --dry-run
-recallmem hooks install --agent codex
-recallmem hooks uninstall --agent codex
+recallmem doctor
 ```
 
-Init preserves existing config. Hook installation preserves unrelated entries
-and backs up changed config; Codex requires interactive trust for new hooks.
-Install or uninstall only when the user requests that setup change.
+`init` leaves an existing config unchanged. Use `recallmem doctor --no-llm` to diagnose without contacting the model. Doctor uses `✓` for a passed check, `!` for a warning and `✗` for a failure.
 
-To build a project brief from stored summaries, or inspect and retry failures:
+| Doctor line/problem | Action |
+|---|---|
+| Config missing or invalid | Check the reported config path and parse error; `recallmem init` creates config only when missing. |
+| Engram unavailable | Start/check engram at the configured URL; the default is `http://localhost:7437`. |
+| Project unresolved | Run the command in the intended project directory and check engram project resolution. |
+| API key missing | Set the environment variable named by `llm.api_key_env`, or configure an appropriate key. Never print the key. |
+| LLM/router failure | Check `llm.base_url`, model and key; use `--no-llm` to isolate the probe. |
+| Privacy warning or project not allowed | Apply the privacy workflow below only after the user decides. |
+| Hook missing | Install only the requested agent's hooks: `recallmem hooks install --agent codex` (substitute `claude` or `antigravity`). |
+| Recent run failed | Inspect `~/.local/state/recallmem/summarize.log` (or `$XDG_STATE_HOME/recallmem/summarize.log`) and use `recallmem retry --dry-run`. |
+
+`recallmem hooks status --agent codex` reads hook status. Hook installation changes agent configuration; do it only when the user requested setup.
+
+## Privacy: remote allow or deny
+
+Keep the endpoint local by default. For a remote endpoint, transcript text leaves the machine only for projects in `privacy.remote_projects`; redaction is mandatory. Redaction is best effort. `<private>…</private>` text is removed before summarization, and an unclosed tag hides the rest of that turn.
+
+If a project needs remote summarization, explain that redacted transcript text will be sent to the configured remote host. Ask the user first. **Never run `recallmem allow PROJECT` without the user's explicit approval.** Then:
 
 ```sh
-recallmem brief --seed
-recallmem retry --dry-run
-recallmem retry
-recallmem retry --clear   # drop failed sessions for good (--waiting adds those waiting for allow)
-recallmem starter         # build this folder's first brief from its docs; asks before allowing a remote project
+recallmem allow PROJECT --dry-run
+recallmem allow PROJECT
 ```
 
-Seeding calls the configured LLM and saves a brief. Retry runs recorded failed,
-unfinished sessions in their failed mode; privacy skips are not recorded failures.
+To record a refusal, run `recallmem deny PROJECT` after the user's decision. Deny does not edit the allow-list. Unlisted projects and unsafe redaction cases fail closed; do not use `allow` to bypass an unrelated safety skip.
 
-## Privacy
+## Create a starter brief
 
-Keep local endpoints by default. A remote LLM receives redacted transcript text
-only for projects explicitly listed in [privacy] remote_projects in the config.
-Redaction is mandatory remotely; an unterminated PEM key skips the remote call.
-Never enable a remote project to bypass a privacy skip without the user's intent.
-Text inside <private>...</private> is removed before summarization; an unclosed
-<private> tag hides the rest of its turn. Redaction is best effort: avoid secrets.
+For a new project, run `recallmem starter`. It builds a brief from project docs and configured session history. For an existing brief, starter merges the new input; it tells you before the y/N confirmation. `[starter] history_sessions` selects history and `[starter] max_input_bytes` caps input (default 131072 bytes). `recallmem starter --cwd DIR` targets another directory; `--yes` answers the starter confirmation.
 
-## First session in a new project
+## Retry failed summaries
 
-When inject prints `## RecallMem` with "No memory for project X yet" and asks a question
-about sending summaries to a host, ask the user that one question, in plain words, and wait
-for the answer. Do not decide for them.
+First inspect what would run, then retry:
 
-- The user says yes: run `recallmem allow X`. Earlier sessions of X that were skipped for privacy are then summarized in the background.
-- The user says no: run `recallmem deny X`.
-- The user has not answered: do nothing, and say that sessions in X are not summarized yet.
+```sh
+recallmem retry --dry-run
+recallmem retry
+```
 
-An agent never runs `recallmem allow` or `recallmem deny` on its own. Only the user's
-answer to that question permits it. `--dry-run` shows a change first. The config keeps its
-comments, and the previous file is kept as config.toml.bak.
-
-`privacy.auto_allow_new = true` lists new projects without asking, which weakens the privacy
-gate. Set it only when the user asks for it. To undo a listing, run `recallmem deny X` and
-remove X from `remote_projects`. `recallmem doctor` lists the projects that were asked and
-are still undecided.
+Use `recallmem retry --project PROJECT` to scope to one project. `recallmem retry --clear` removes failed sessions from the retry queue; add `--waiting` only when the user wants to discard sessions waiting for privacy approval. A privacy skip is not a failed summary; resolve the user's allow/deny decision instead.
