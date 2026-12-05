@@ -27,6 +27,7 @@ const usage = `usage:
   recallmem starter-run --project P --cwd DIR   (internal: builds a first brief from the repo docs; started by inject)
   recallmem allow P [--dry-run]           (lists project P in privacy.remote_projects, so its summaries may go to a remote endpoint)
   recallmem deny P [--dry-run]            (records that P is refused; RecallMem does not ask again; the config is unchanged)
+  recallmem version | --version           (prints the version)
   recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]  (registers the SessionStart/SessionEnd hooks)
 `
 
@@ -40,6 +41,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "version", "--version":
+		return cmdVersion(stdout)
 	case "summarize":
 		return summarize.CmdSummarize(args[1:], stdin, stderr)
 	case "summarize-run":

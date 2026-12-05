@@ -34,6 +34,8 @@ go install github.com/jkapila/recallmem/cmd/recallmem@latest
 go build -o recallmem ./cmd/recallmem
 ```
 
+Check the installed version with `recallmem --version` (release builds set it with `-ldflags "-X github.com/jkapila/recallmem/internal/cli.version=vX.Y.Z"`).
+
 ## Quick start
 
 ```sh
