@@ -24,6 +24,7 @@ const usage = `usage:
   recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
   recallmem retry [--project P] [--dry-run] [--clear [--waiting]]  (runs again failed sessions; --clear drops them for good)
   recallmem sweep --agent antigravity --cwd DIR  (internal: summarizes finished Antigravity conversations; started by inject)
+  recallmem catchup [--session ID]        (internal: summarizes sessions that ended without their end event; started by inject)
   recallmem starter [--cwd DIR] [--yes]   (builds a first brief for this folder from its docs; asks before sending to a remote endpoint)
   recallmem starter-run --project P --cwd DIR   (internal: builds a first brief from the repo docs; started by inject)
   recallmem allow P [--dry-run]           (lists project P in privacy.remote_projects, so its summaries may go to a remote endpoint)
@@ -66,6 +67,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return summarize.CmdRetry(args[1:], stdout, stderr)
 	case "sweep":
 		return summarize.CmdSweep(args[1:], stderr)
+	case "catchup":
+		return summarize.CmdCatchUp(args[1:], stderr)
 	case "starter":
 		return cmdStarter(args[1:], stdin, stdout, stderr)
 	case "starter-run":

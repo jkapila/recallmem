@@ -57,9 +57,11 @@ func CmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// Antigravity has no SessionEnd, so the session-start sweep summarizes what finished.
 		fmt.Fprint(stdout, injectJSON(out))
 		summarize.LaunchSweep(h.CWD, stderr)
+		summarize.LaunchCatchUp(h.SessionID, stderr)
 		return 0
 	}
 	fmt.Fprint(stdout, out)
+	summarize.LaunchCatchUp(h.SessionID, stderr) // sessions that ended without their end event
 	return 0
 }
 

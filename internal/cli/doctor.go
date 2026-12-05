@@ -84,6 +84,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	checkPrivacy(r, cfg, project, perr == nil)
 	checkHooks(r)
 	checkSweep(r, *cwd)
+	checkCatchUp(r)
 	checkFirstRun(r)
 	checkRuns(r)
 
@@ -294,6 +295,25 @@ func checkSweep(r *doctorReport, cwd string) {
 	}
 	cut, _ := time.Parse(time.RFC3339Nano, s)
 	r.line("✓", fmt.Sprintf("sweep antigravity: last run for %s, cut-off %s", cwd, cut.Local().Format("2006-01-02 15:04:05")))
+}
+
+// checkCatchUp shows when the catch-up pass last ran and how many sessions it took so far.
+func checkCatchUp(r *doctorReport) {
+	sp, err := state.StatePath()
+	if err != nil {
+		return
+	}
+	c, err := summarize.LoadCatchUp(summarize.CatchUpPath(sp))
+	if err != nil {
+		r.line("!", "catch-up: "+err.Error())
+		return
+	}
+	last, err := time.Parse(time.RFC3339Nano, c.Last)
+	if err != nil {
+		r.line("✓", "catch-up: has not run yet")
+		return
+	}
+	r.line("✓", fmt.Sprintf("catch-up: last run %s, %d sessions caught so far", last.Local().Format("2006-01-02 15:04:05"), c.Caught))
 }
 
 // checkRuns shows the last summarize runs, how many sessions are done, and the last-inject files.

@@ -216,6 +216,15 @@ sub-agent conversations, and summarizes each one from its `brain/<id>/.system_ge
 assistant text only). A conversation whose attempt fails is recorded and left to `retry`, so the sweep does not retry it on
 every session start.
 
+### Catch-up for sessions that ended without their end event
+
+If an agent is closed or killed, SessionEnd (or `session_shutdown`) never fires and the session keeps only its checkpoints. At
+session start, `inject` also starts `recallmem catchup --session ID` detached, at most once per 10 minutes. It runs the end
+summary for sessions of any agent but Antigravity that have a session state file, are not done, have no recorded failure and
+are not waiting for allow, and whose transcript has not changed for 30 minutes; at most 5 per run, oldest first. Each one is
+logged as `recallmem: catch-up: session ID (agent) ended without its end event; summarizing`. `doctor` shows the last run and
+the count. Sessions with no state file (no checkpoint ever ran) are not found.
+
 ### omp and pi
 
 `hooks install --agent omp` copies the extension into `~/.omp/agent/recallmem/index.ts` and adds that folder to the
@@ -359,6 +368,7 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | `recallmem allow <project> [--dry-run]` | Lists the project in `privacy.remote_projects` with a text edit that keeps the comments. Backs up `config.toml` to `config.toml.bak` first and refuses a multi-line list. Marks the project allowed and summarizes, in the background, earlier sessions that waited for it. |
 | `recallmem deny <project> [--dry-run]` | Records the refusal in `projects.json`, so RecallMem stops asking. The config is not changed. |
 | `recallmem starter-run --project P --cwd DIR` | Internal: started detached by `inject` for a new allowed project. Builds the starter brief from the repo docs. |
+| `recallmem catchup [--session ID]` | Internal: started detached by `inject`, at most every 10 minutes. Summarizes sessions that ended without their end event. |
 | `recallmem sweep --agent antigravity --cwd DIR` | Internal: started detached by `inject` for Antigravity. Summarizes the folder's finished conversations. |
 | `recallmem inject --agent claude\|codex` | Reads hook JSON on stdin and prints the last session and recent memory for the project, capped at 6000 bytes. Prints nothing if engram is down. |
 | `recallmem show [--cwd DIR]` | Prints what inject would print for a directory, then a budget line on stderr. For humans; writes nothing. |

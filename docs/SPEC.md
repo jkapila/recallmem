@@ -95,6 +95,13 @@ re-exec `summarize-run --mode checkpoint` detached. The checkpoint sends the cur
 and upserts the updated summary under `recallmem/session/<id>`. The offset and time move only after success. A per-session lock
 file blocks a second run; a lock older than 10 minutes is ignored. SessionEnd sends only the slice after the last checkpoint.
 
+A session that ends without its end event (terminal closed, process killed, crash) keeps its checkpoints. At session start,
+`inject` starts `recallmem catchup` detached, at most once per 10 minutes (`<state>/catchup.json`, one lock). It runs the normal
+end summary (`runRecorded`, mode end; at most 5 sessions, oldest first) for session state files that are not done, have no
+`last_error` (retry's) or `waiting_allow` (allow's), are not the starting session, and whose transcript was last written 30 or
+more minutes ago. Antigravity is left to the sweep. Only sessions with a state file are found; old privacy-skipped Codex sessions
+with no marker are not rediscovered (no folder scanning).
+
 ### Fading
 
 Recent memory leaves out rows older than `fade.recent_max_age_days`. Each brief bullet carries `(seen YYYY-MM-DD)`. The model
