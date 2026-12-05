@@ -381,6 +381,7 @@ func claudeNotice(obs []store.Observation, out string) string {
 		parts = append(parts, fmt.Sprintf("brief %.1f KB", float64(len(b))/1024))
 	}
 	var details []string
+	colors := os.Getenv("NO_COLOR") == ""
 	if o, ok := latestSessionSummary(obs); ok {
 		part := "last session"
 		if id := summaryShortID(o.Title); id != "" {
@@ -391,24 +392,44 @@ func claudeNotice(obs []store.Observation, out string) string {
 		}
 		parts = append(parts, part)
 		handoff, goal, _ := SummarySections(o.Content)
-		for _, item := range []struct{ label, value string }{
-			{"Resume", handoffLine(handoff, "Resume with")},
-			{"Check first", handoffLine(handoff, "Check first")},
+		formatLabel := func(text, code string) string {
+			padding := strings.Repeat(" ", 13-len(text))
+			if colors {
+				return code + text + "\x1b[0m" + padding
+			}
+			return text + padding
+		}
+		for _, item := range []struct{ label, value, color string }{
+			{"Resume", handoffLine(handoff, "Resume with"), "\x1b[35m"},
+			{"Check first", handoffLine(handoff, "Check first"), "\x1b[33m"},
 		} {
 			if item.value != "" {
-				details = append(details, fmt.Sprintf("  %-12s %s", item.label+":", CutRunes(item.value, claudeResumeRunes)))
+				details = append(details, "  "+formatLabel(item.label+":", item.color)+CutRunes(item.value, claudeResumeRunes))
 			}
 		}
 		goal = strings.TrimSpace(strings.SplitN(goal, "\n", 2)[0])
 		if goal != "" {
-			details = append(details, fmt.Sprintf("  %-12s %s", "Goal:", CutRunes(goal, claudeGoalRunes)))
+			details = append(details, "  "+formatLabel("Goal:", "\x1b[32m")+CutRunes(goal, claudeGoalRunes))
 		}
 	}
 	if len(parts) == 0 {
 		return fmt.Sprintf("RecallMem: %.1f KB of project memory loaded", float64(len(out))/1024)
 	}
-	lines := append([]string{"RecallMem · " + strings.Join(parts, " · ")}, details...)
-	return CutRunes(strings.Join(lines, "\n"), claudeNoticeRunes)
+	header := "RecallMem · " + strings.Join(parts, " · ")
+	if colors {
+		header = "\x1b[1mRecallMem\x1b[0m" + strings.TrimPrefix(header, "RecallMem")
+	}
+	lines := []string{header}
+	if len(details) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, details...)
+	}
+	notice := strings.Join(lines, "\n")
+	// The capped values plus fixed header fit within 700 runes; retain a safe plain cap.
+	if len([]rune(notice)) > claudeNoticeRunes {
+		return CutRunes(notice, claudeNoticeRunes)
+	}
+	return notice
 }
 
 // summaryShortID is the session id in a "Session summary 01a240e9" title, or ""

@@ -275,6 +275,7 @@ const demoInject = "## Last session\n### Goal\nShip retry.\n\n### Next steps\nWr
 	"- [decision] Use httptest fakes (2026-12-03)\n"
 
 func TestInjectEndToEnd(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
 	fake, srv := newFakeServers(t, "")
 	fake.recent = demoRows()
 	isolateEnv(t, srv.URL, srv.URL)
@@ -288,9 +289,9 @@ func TestInjectEndToEnd(t *testing.T) {
 	if got := reply.HookSpecificOutput.AdditionalContext; got != demoInject {
 		t.Fatalf("additionalContext = %q\nwant             %q", got, demoInject)
 	}
-	if !strings.HasPrefix(reply.SystemMessage, "RecallMem · ") || strings.Contains(reply.SystemMessage, "\n  Resume:") ||
-		!strings.Contains(reply.SystemMessage, "\n  Goal:        Ship retry.") {
-		t.Fatalf("systemMessage = %q, want the first line and Goal but no Resume line", reply.SystemMessage)
+	if !strings.HasPrefix(reply.SystemMessage, "\x1b[1mRecallMem\x1b[0m · ") || strings.Contains(reply.SystemMessage, "Resume:") ||
+		!strings.Contains(reply.SystemMessage, "\n\n  \x1b[32mGoal:\x1b[0m        Ship retry.") {
+		t.Fatalf("systemMessage = %q, want the first line and coloured Goal but no Resume line", reply.SystemMessage)
 	}
 	if n := len([]rune(reply.SystemMessage)); n > 700 {
 		t.Fatalf("systemMessage is %d runes, want <= 700", n)
@@ -329,6 +330,7 @@ func claudeHookReply(t *testing.T, out string) claudeHookOutput {
 // Claude Code gets one JSON object: the one-line notice the user sees and the full text
 // in the model's context, cut to 9500 characters. Nothing to inject prints nothing.
 func TestInjectClaudeHookJSON(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
 	fake, srv := newFakeServers(t, "")
 	fake.recent = []map[string]any{
 		{"type": "session_summary", "title": "Session summary 01a240e9", "created_at": "2026-12-04 07:00:09",
@@ -348,18 +350,24 @@ func TestInjectClaudeHookJSON(t *testing.T) {
 	if reply.HookSpecificOutput.HookEventName != "SessionStart" {
 		t.Fatalf("hookEventName = %q, want SessionStart", reply.HookSpecificOutput.HookEventName)
 	}
-	if !strings.Contains(reply.SystemMessage, "last session 01a240e9") ||
-		!strings.Contains(reply.SystemMessage, "\n  Resume:      run the failing tests") ||
-		!strings.Contains(reply.SystemMessage, "\n  Check first: inspect the tree") ||
-		!strings.Contains(reply.SystemMessage, "\n  Goal:        Ship retry.") {
-		t.Fatalf("systemMessage = %q, want session, Resume, Check first, and Goal lines", reply.SystemMessage)
+	if !strings.Contains(reply.SystemMessage, "\x1b[1mRecallMem\x1b[0m") ||
+		!strings.Contains(reply.SystemMessage, "\n\n  \x1b[35mResume:\x1b[0m      run the failing tests") ||
+		!strings.Contains(reply.SystemMessage, "\x1b[33mCheck first:\x1b[0m inspect the tree") ||
+		!strings.Contains(reply.SystemMessage, "\x1b[32mGoal:\x1b[0m        Ship retry.") {
+		t.Fatalf("systemMessage = %q, want coloured header, blank line, and details", reply.SystemMessage)
 	}
 	if n := len([]rune(reply.SystemMessage)); n > 700 {
 		t.Fatalf("systemMessage is %d runes, want <= 700", n)
 	}
-	if ctx := reply.HookSpecificOutput.AdditionalContext; !strings.Contains(ctx, "### Handoff\nResume with: run the failing tests") {
-		t.Fatalf("additionalContext lacks the handoff: %q", ctx)
+	if ctx := reply.HookSpecificOutput.AdditionalContext; !strings.Contains(ctx, "### Handoff\nResume with: run the failing tests") || strings.Contains(ctx, "\x1b") {
+		t.Fatalf("additionalContext = %q, want plain handoff text", ctx)
 	}
+	t.Setenv("NO_COLOR", "1")
+	noColor := claudeHookReply(t, claude("s-no-color")).SystemMessage
+	if strings.Contains(noColor, "\x1b") {
+		t.Fatalf("NO_COLOR systemMessage contains ANSI: %q", noColor)
+	}
+	t.Setenv("NO_COLOR", "")
 	// Without a Handoff (or Goal), no detail lines follow the session line.
 	fake.mu.Lock()
 	fake.recent = []map[string]any{
