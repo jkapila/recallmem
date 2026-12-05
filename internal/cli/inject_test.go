@@ -14,6 +14,7 @@ func TestSummarySections(t *testing.T) {
 	tests := []struct {
 		name               string
 		content            string
+		wantHandoff        string
 		wantGoal, wantNext string
 	}{
 		{
@@ -33,6 +34,13 @@ func TestSummarySections(t *testing.T) {
 			content:  "## Goal\nG\n## Instructions\nI\n## Next Steps\nN\n## Relevant Files\nF\n",
 			wantGoal: "G",
 			wantNext: "N",
+		},
+		{
+			name:        "handoff section",
+			content:     "## Handoff\nResume with: continue work\nCheck first: inspect changes\n## Goal\nShip retry.\n## Next steps\n- write tests\n",
+			wantHandoff: "Resume with: continue work\nCheck first: inspect changes",
+			wantGoal:    "Ship retry.",
+			wantNext:    "- write tests",
 		},
 		{
 			name:     "goal is last, next steps missing",
@@ -61,9 +69,9 @@ func TestSummarySections(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			goal, next := inject.SummarySections(tt.content)
-			if goal != tt.wantGoal || next != tt.wantNext {
-				t.Fatalf("goal=%q next=%q, want goal=%q next=%q", goal, next, tt.wantGoal, tt.wantNext)
+			handoff, goal, next := inject.SummarySections(tt.content)
+			if handoff != tt.wantHandoff || goal != tt.wantGoal || next != tt.wantNext {
+				t.Fatalf("handoff=%q goal=%q next=%q, want handoff=%q goal=%q next=%q", handoff, goal, next, tt.wantHandoff, tt.wantGoal, tt.wantNext)
 			}
 		})
 	}
@@ -71,14 +79,23 @@ func TestSummarySections(t *testing.T) {
 
 func TestSummarySectionsTrimmedToBudget(t *testing.T) {
 	long := strings.Repeat("é", 1000) // 2000 bytes, so the cut must not split a rune
-	goal, next := inject.SummarySections("## Goal\n" + long + "\n## Next steps\n" + long + "\n")
-	for name, text := range map[string]string{"goal": goal, "next": next} {
+	handoff, goal, next := inject.SummarySections("## Handoff\n" + long + "\n## Goal\n" + long + "\n## Next steps\n" + long + "\n")
+	for name, text := range map[string]string{"handoff": handoff, "goal": goal, "next": next} {
 		if len(text) > inject.SectionBytes {
 			t.Errorf("%s section is %d bytes, want at most %d", name, len(text), inject.SectionBytes)
 		}
 		if strings.ContainsRune(text, '�') || !strings.HasPrefix(long, strings.TrimSuffix(text, " (trimmed)")) {
 			t.Errorf("%s section was cut inside a character", name)
 		}
+	}
+}
+
+func TestResumeLine(t *testing.T) {
+	if got := inject.ResumeLine("Check first: nothing\n  Resume with:  run the failing tests  \n"); got != "run the failing tests" {
+		t.Fatalf("ResumeLine() = %q", got)
+	}
+	if got := inject.ResumeLine("Check first: nothing"); got != "" {
+		t.Fatalf("ResumeLine() without a resume line = %q, want empty", got)
 	}
 }
 
@@ -122,15 +139,27 @@ func TestRenderInjectRecentMemoryCount(t *testing.T) {
 func TestRenderInjectLastSessionIsFirstSummary(t *testing.T) {
 	obs := []store.Observation{
 		{Type: "decision", Title: "d", CreatedAt: "2026-12-04 08:00:00"},
-		{Type: "session_summary", Title: "old", CreatedAt: "2026-12-03 08:00:00", Content: "## Goal\nOld goal\n"},
+		{Type: "session_summary", Title: "old", CreatedAt: "2026-12-03 08:00:00", Content: "## Handoff\nResume with: run tests\nCheck first: inspect the working tree\n## Goal\nOld goal\n## Next steps\nWrite tests\n"},
 		{Type: "session_summary", Title: "older", CreatedAt: "2026-12-02 08:00:00", Content: "## Goal\nOlder goal\n"},
 	}
 	out, _ := inject.RenderInject(obs, config.DefaultConfig())
-	if !strings.Contains(out, "### Goal\nOld goal\n") || strings.Contains(out, "Older goal") {
+	if !strings.Contains(out, "### Handoff\nResume with: run tests\nCheck first: inspect the working tree\n\n### Goal\nOld goal\n\n### Next steps\nWrite tests\n") {
+		t.Fatalf("Last session sections in unexpected order: %q", out)
+	}
+	if strings.Contains(out, "Older goal") {
 		t.Fatalf("Last session should use the newest summary only: %q", out)
 	}
 	if !strings.HasPrefix(out, "## Last session\n") {
 		t.Fatalf("Last session must come first: %q", out)
+	}
+}
+
+func TestRenderInjectSummaryWithoutHandoff(t *testing.T) {
+	obs := []store.Observation{{Type: store.SessionSummaryType, Title: "old", CreatedAt: "2026-12-03 08:00:00", Content: "## Goal\nOld goal\n## Next steps\nWrite tests\n"}}
+	out, _ := inject.RenderInject(obs, config.DefaultConfig())
+	want := "## Last session\n### Goal\nOld goal\n\n### Next steps\nWrite tests\n"
+	if !strings.HasPrefix(out, want) || strings.Contains(out, "### Handoff") {
+		t.Fatalf("summary without Handoff changed rendering: %q", out)
 	}
 }
 

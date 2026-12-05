@@ -380,7 +380,7 @@ func closedURL(t *testing.T) string {
 }
 
 func TestSummaryPromptAsksForFixedSectionsAndTags(t *testing.T) {
-	fake, srv := newFakeServers(t, "## Goal\nShip retry.\n## Investigated\n- read retry.go\n## Learned\n- [gotcha] timeouts are 3 s\n## Next steps\n- write tests\n")
+	fake, srv := newFakeServers(t, "## Goal\nShip retry.\n## Investigated\n- read retry.go\n## Learned\n- [gotcha] timeouts are 3 s\n## Next steps\n- write tests\n## Handoff\nResume with: run the tests\nCheck first: inspect the working tree\n")
 	isolateEnv(t, srv.URL, srv.URL)
 	transcript := claudeTranscript(t, "add retry")
 	runSummarize(t, "s-1", transcript)
@@ -388,7 +388,9 @@ func TestSummaryPromptAsksForFixedSectionsAndTags(t *testing.T) {
 	fake.mu.Lock()
 	body := fake.llmBody
 	fake.mu.Unlock()
-	for _, want := range []string{"## Goal", "## Investigated", "## Learned", "## Accomplished", "## Next steps", "## Relevant files",
+	for _, want := range []string{"## Goal", "## Investigated", "## Learned", "## Accomplished", "## Next steps", "## Handoff", "## Relevant files",
+		"Resume with:", "one prompt the user can paste to start the next session, naming the first concrete task",
+		"Check first:", "what to verify before continuing, e.g. uncommitted work, failing tests, unpushed commits; or 'nothing'",
 		"[decision]", "[gotcha]", "[bugfix]", "[discovery]"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("summary request lacks %q", want)
@@ -411,9 +413,9 @@ func TestSummaryPromptAsksForFixedSectionsAndTags(t *testing.T) {
 	if !strings.HasPrefix(content, endedLine) {
 		t.Fatalf("summary Ended metadata = %q, want prefix %q", content, endedLine)
 	}
-	goal, next := inject.SummarySections(content)
-	if goal != "Ship retry." || next != "- write tests" {
-		t.Fatalf("goal=%q next=%q", goal, next)
+	handoff, goal, next := inject.SummarySections(content)
+	if handoff != "Resume with: run the tests\nCheck first: inspect the working tree" || goal != "Ship retry." || next != "- write tests" {
+		t.Fatalf("handoff=%q goal=%q next=%q", handoff, goal, next)
 	}
 }
 

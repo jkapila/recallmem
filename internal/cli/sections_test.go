@@ -67,6 +67,10 @@ func TestOptionalSectionsMayBeMissing(t *testing.T) {
 	if len(missing) != 1 || missing[0] != "Next steps" {
 		t.Fatalf("summary missing = %v, want [Next steps]", missing)
 	}
+	text, missing = llm.NormalizeSections("## Goal\nG\n## Next steps\nN\n## Handoff\nResume with: run tests\nCheck first: nothing\n", llm.SummarySet)
+	if len(missing) != 0 || !strings.Contains(text, "## Handoff\nResume with: run tests\nCheck first: nothing") {
+		t.Fatalf("summary handoff: missing %v, text %q", missing, text)
+	}
 }
 
 // seqServer answers chat requests with replies in order and records the request bodies.

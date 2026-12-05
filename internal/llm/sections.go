@@ -40,7 +40,7 @@ var BriefSet = newSectionSet("brief",
 	map[string]string{"goal": "Overall goal", "project goal": "Overall goal", "gotchas": "Pitfalls", "decision": "Decisions", "open idea": "Open ideas"})
 
 var SummarySet = newSectionSet("summary",
-	[]string{"Goal", "Investigated", "Learned", "Accomplished", "Next steps", "Relevant files"},
+	[]string{"Goal", "Investigated", "Learned", "Accomplished", "Next steps", "Handoff", "Relevant files"},
 	[]string{"Goal", "Next steps"},
 	map[string]string{"next step": "Next steps", "files": "Relevant files"})
 

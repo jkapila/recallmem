@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	SectionBytes = 1200        // cap for each of the Goal and Next steps texts (not configurable)
+	SectionBytes = 1200        // cap for each of the Handoff, Goal and Next steps texts (not configurable)
 	trimmedMark  = "(trimmed)" // shown where a section was cut
 )
 
@@ -171,9 +171,12 @@ func renderInjectWith(obs []store.Observation, cfg config.Config, repo string) (
 		head = append(head, strings.TrimSuffix(repo, "\n"), "")
 	}
 	if o, ok := latestSessionSummary(obs); ok {
-		goal, next := SummarySections(o.Content)
-		if goal != "" || next != "" {
+		handoff, goal, next := SummarySections(o.Content)
+		if handoff != "" || goal != "" || next != "" {
 			head = append(head, "## Last session")
+			if handoff != "" {
+				head = append(head, "### Handoff", handoff, "")
+			}
 			if goal != "" {
 				head = append(head, "### Goal", goal, "")
 			}
@@ -304,14 +307,16 @@ func cutBrief(s string, n int) string {
 	return t + mark
 }
 
-// SummarySections returns the text of the "Goal" and "Next steps" headings
+// SummarySections returns the text of the "Handoff", "Goal" and "Next steps" headings
 // (any casing), each trimmed to sectionBytes. A missing section is "".
-func SummarySections(content string) (goal, next string) {
+func SummarySections(content string) (handoff, goal, next string) {
 	var name string
 	var body []string
 	flush := func() {
 		text := cutText(strings.TrimSpace(strings.Join(body, "\n")), SectionBytes)
 		switch name {
+		case "handoff":
+			handoff = text
 		case "goal":
 			goal = text
 		case "next steps":
@@ -328,7 +333,17 @@ func SummarySections(content string) (goal, next string) {
 		body = append(body, line)
 	}
 	flush()
-	return goal, next
+	return handoff, goal, next
+}
+
+// ResumeLine returns the text following "Resume with:" in a Handoff section.
+func ResumeLine(handoff string) string {
+	for _, line := range strings.Split(handoff, "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "Resume with:"); ok {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 // MemoryLine formats one observation as "- [type] title (YYYY-MM-DD)".

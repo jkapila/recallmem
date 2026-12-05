@@ -26,7 +26,7 @@ import (
 )
 
 const SummaryPrompt = `You write a short handoff note about a coding-agent session for the next agent that works on the same project.
-Use exactly these markdown headings, in this order, and nothing else: ## Goal, ## Investigated, ## Learned, ## Accomplished, ## Next steps, ## Relevant files.
+Use exactly these markdown headings, in this order, and nothing else: ## Goal, ## Investigated, ## Learned, ## Accomplished, ## Next steps, ## Handoff, ## Relevant files.
 No title line, no word or byte counts.
 
 Sections:
@@ -45,6 +45,10 @@ Bullet list of what was completed, with the key details.
 
 ## Next steps
 Bullet list of what remains.
+
+## Handoff
+Resume with: <one prompt the user can paste to start the next session, naming the first concrete task>
+Check first: <what to verify before continuing, e.g. uncommitted work, failing tests, unpushed commits; or 'nothing'>
 
 ## Relevant files
 Bullet list of file paths mentioned in the session.
@@ -229,7 +233,7 @@ func withEnded(summary string, at time.Time) string {
 // mergePrompt is added to summaryPrompt when a previous summary is merged in.
 const mergePrompt = `
 
-You are updating an existing summary of this same session. The user message holds CURRENT SUMMARY, the summary so far, and NEW TRANSCRIPT, what happened since. Reply with the full updated summary in the same headings. Keep what is still true, add what is new, and do not repeat an item.
+You are updating an existing summary of this same session. The user message holds CURRENT SUMMARY, the summary so far, and NEW TRANSCRIPT, what happened since. Reply with the full updated summary in the same headings. Keep what is still true, add what is new, and do not repeat an item. Replace the Handoff with one that reflects the latest state; keep exactly one Handoff with its two required lines.
 `
 
 func skip(logw io.Writer, session, reason string) error {
