@@ -33,6 +33,7 @@
 
 # [starter]
 # history_sessions = 5                      # past sessions of the folder (all agents) the starter brief reads with the docs; 0 = docs only
+# max_input_bytes = 131072                  # total input byte cap for starter docs and history; 0 or negative uses this default
 
 # [inject]
 # max_bytes     = 6000                          # total cap on the session-start text

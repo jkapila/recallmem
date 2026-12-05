@@ -111,7 +111,7 @@ const starterWrapBytes = 400
 // Each session is cut (start and end kept) to half the budget, so one long session cannot
 // take it all; a session that no longer fits is dropped, oldest first. <private> spans
 // are removed before anything is counted. The log line has names and counts only.
-func starterHistory(cwd string, count, budget int, logw io.Writer) string {
+func starterHistory(cwd string, count, budget int, logw io.Writer) (string, map[string]int) {
 	sessions := transcripts.SessionsFor(cwd, count)
 	var b strings.Builder
 	perAgent := map[string]int{}
@@ -145,9 +145,60 @@ func starterHistory(cwd string, count, budget int, logw io.Writer) string {
 		b.WriteString(head + text + "\n")
 		perAgent[s.Agent]++
 	}
-	fmt.Fprintf(logw, "recallmem: starter history: %d of %d sessions used %v, %d bytes; cut %d, dropped %d, private spans removed %d\n",
+	line := fmt.Sprintf("recallmem: starter history: %d of %d sessions used %v, %d bytes; cut %d, dropped %d, private spans removed %d\n",
 		len(sessions)-dropped, len(sessions), perAgent, b.Len(), cut, dropped, private)
-	return b.String()
+	writeStarterLogLine(logw, line)
+	return b.String(), perAgent
+}
+
+func writeStarterLogLine(logw io.Writer, line string) {
+	fmt.Fprint(logw, line)
+	logPath, err := state.SummarizeLogPath()
+	if err != nil {
+		fmt.Fprintf(logw, "recallmem: starter: summarize log path: %v\n", err)
+		return
+	}
+	if f, ok := logw.(*os.File); ok {
+		logInfo, logErr := os.Stat(logPath)
+		fileInfo, fileErr := f.Stat()
+		if logErr == nil && fileErr == nil && os.SameFile(logInfo, fileInfo) {
+			return
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		fmt.Fprintf(logw, "recallmem: starter: append summarize log: %v\n", err)
+		return
+	}
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		fmt.Fprintf(logw, "recallmem: starter: append summarize log: %v\n", err)
+		return
+	}
+	defer f.Close()
+	if _, err := io.WriteString(f, line); err != nil {
+		fmt.Fprintf(logw, "recallmem: starter: append summarize log: %v\n", err)
+	}
+}
+
+func formatStarterAgents(counts map[string]int) string {
+	agents := make([]string, 0, len(counts))
+	for agent := range counts {
+		agents = append(agents, agent)
+	}
+	slices.Sort(agents)
+	parts := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		parts = append(parts, fmt.Sprintf("%s %d", agent, counts[agent]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func starterHistoryCount(counts map[string]int) int {
+	n := 0
+	for _, count := range counts {
+		n += count
+	}
+	return n
 }
 
 // LaunchStarter starts starter-run for an allowed project when starterDue says so. The
@@ -178,22 +229,37 @@ func RunStarter(ctx context.Context, cfg config.Config, eng store.Store, project
 		fmt.Fprintf(logw, "recallmem: starter brief for %s skipped: remote base_url and project is not in privacy.remote_projects\n", project)
 		return nil
 	}
-	// One byte budget for the whole input: llm.max_input_tokens (4 bytes a token) less the prompt.
-	// Docs come first, at most StarterBytes and half the budget; history gets the rest.
-	total := max(cfg.MaxInputTokens*4-len(BriefPrompt(cfg, project))-starterWrapBytes, 2000)
+	oldBrief, err := currentBrief(eng, project)
+	if err != nil {
+		oldBrief, err = ReadLocalBrief(project)
+		if err != nil {
+			return fmt.Errorf("starter brief for %s: read current brief: %w", project, err)
+		}
+	}
+	if oldBrief == "" {
+		oldBrief = "(none)"
+	}
+	// The starter's byte cap is separate from the LLM token cap; docs come first,
+	// at most StarterBytes and half the budget, and history gets the rest.
+	inputCap := cfg.StarterMaxInputBytes
+	if inputCap <= 0 {
+		inputCap = config.DefaultConfig().StarterMaxInputBytes
+	}
+	total := max(min(inputCap, cfg.MaxInputTokens*4)-len(BriefPrompt(cfg, project))-starterWrapBytes, 2000)
 	text, files, err := starterDocsText(GitRootOr(cwd), min(StarterBytes, total/2))
 	if err != nil {
 		return fmt.Errorf("starter brief for %s: %w", project, err)
 	}
 	var hist string
+	var agentCounts map[string]int
 	if cfg.StarterHistory > 0 {
-		hist = starterHistory(cwd, cfg.StarterHistory, total-len(text), logw)
+		hist, agentCounts = starterHistory(cwd, cfg.StarterHistory, total-len(text), logw)
 	}
 	fmt.Fprintf(logw, "recallmem: starter input for %s: docs %d bytes (%s), history %d bytes, budget %d\n", project, len(text), strings.Join(files, ", "), len(hist), total)
 	if text == "" && hist == "" {
 		return fmt.Errorf("no doc or session text in %s", cwd)
 	}
-	input := "CURRENT BRIEF:\n(none)\n\nPROJECT DOCUMENTS (from the repository; there are no session summaries yet):\n" + text
+	input := "CURRENT BRIEF:\n" + oldBrief + "\n\nPROJECT DOCUMENTS (from the repository; there are no session summaries yet):\n" + text
 	if hist != "" {
 		input += "\n\nPAST SESSIONS OF THIS FOLDER, newest first (raw user and assistant text from earlier agent sessions):\n" + hist
 	}
@@ -204,7 +270,12 @@ func RunStarter(ctx context.Context, cfg config.Config, eng store.Store, project
 	if err := state.UpdateProject(project, func(r *state.ProjectRecord) { r.Starter = state.Now().UTC().Format(time.RFC3339) }); err != nil {
 		fmt.Fprintln(logw, "recallmem: starter brief for", project, "saved but not recorded:", err)
 	}
-	fmt.Fprintf(logw, "recallmem: starter brief for %s saved from %s (%d bytes)\n", project, strings.Join(files, ", "), len(brief))
+	savedFrom := strings.Join(files, ", ")
+	if count := starterHistoryCount(agentCounts); count > 0 {
+		savedFrom += fmt.Sprintf(" + history: %d sessions (%s)", count, formatStarterAgents(agentCounts))
+	}
+	line := fmt.Sprintf("recallmem: starter brief for %s saved from %s (%d bytes)\n", project, savedFrom, len(brief))
+	writeStarterLogLine(logw, line)
 	return nil
 }
 

@@ -91,6 +91,7 @@ func TestGitRootOrWalksUp(t *testing.T) {
 func TestStarterRunRedactsCapsAndSaves(t *testing.T) {
 	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
+	fake.recent = []map[string]any{{"type": "project_brief", "content": "CURRENT-BRIEF-MARKER"}}
 	dir := writeDocs(t, map[string]string{"README.md": bigReadme()})
 	cfg, err := config.LoadConfig()
 	if err != nil {
@@ -107,6 +108,9 @@ func TestStarterRunRedactsCapsAndSaves(t *testing.T) {
 		t.Fatalf("brief calls = %d, want 1", len(fake.briefBodies))
 	}
 	body := fake.briefBodies[0]
+	if !strings.Contains(userContent(t, body), "CURRENT BRIEF:\nCURRENT-BRIEF-MARKER") {
+		t.Fatalf("existing brief was not passed to the LLM")
+	}
 	if strings.Contains(body, fakeSecret) || strings.Contains(body, "ghp_") {
 		t.Fatalf("the secret reached the LLM")
 	}
@@ -127,6 +131,23 @@ func TestStarterRunRedactsCapsAndSaves(t *testing.T) {
 	}
 	if !strings.Contains(logw.String(), "starter brief for demo saved from README.md") {
 		t.Fatalf("log = %q", logw.String())
+	}
+}
+
+func TestStarterMaxInputBytesNonpositiveUsesDefault(t *testing.T) {
+	for _, value := range []string{"0", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			_, srv := newFakeServers(t, validSummary)
+			isolateEnv(t, srv.URL, srv.URL)
+			appendConfig(t, "[starter]\nmax_input_bytes = "+value+"\n")
+			cfg, err := config.LoadConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.StarterMaxInputBytes != 131072 {
+				t.Fatalf("starter max_input_bytes = %d, want default 131072", cfg.StarterMaxInputBytes)
+			}
+		})
 	}
 }
 

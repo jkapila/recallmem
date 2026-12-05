@@ -95,11 +95,14 @@ func starterRun(t *testing.T, cwd string) (*fakeServers, string, error) {
 func TestStarterHistoryAllAgentsNewestFirst(t *testing.T) {
 	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
-	dir := writeDocs(t, map[string]string{"README.md": "# Demo\nDOC-TEXT\n"})
+	dir := writeDocs(t, map[string]string{"README.md": "# Demo\nDOC-TEXT\n", "AGENTS.md": "# Agents\nRULE-TEXT\n"})
 	ompFixture(t, dir, "omp-user-text", 1*time.Hour)
 	codexFixture(t, dir, "codex-user-text", 2*time.Hour)
 	claudeFixture(t, dir, "s1", "claude-user-text", 3*time.Hour)
-	if _, log, err := starterRun(t, dir); err != nil {
+	claudeFixture(t, dir, "s2", "claude-user-text s2", 4*time.Hour)
+	claudeFixture(t, dir, "s3", "claude-user-text s3", 5*time.Hour)
+	_, log, err := starterRun(t, dir)
+	if err != nil {
 		t.Fatalf("%v\n%s", err, log)
 	}
 	fake.mu.Lock()
@@ -120,6 +123,49 @@ func TestStarterHistoryAllAgentsNewestFirst(t *testing.T) {
 		if strings.Contains(body, bad) {
 			t.Fatalf("%q reached the LLM", bad)
 		}
+	}
+	if !strings.Contains(log, "starter brief for demo saved from README.md, AGENTS.md + history: 5 sessions (claude 3, codex 1, omp 1) (") {
+		t.Fatalf("saved line lacks sorted history counts:\n%s", log)
+	}
+	summaryLog, err := os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "recallmem", "summarize.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(summaryLog), "recallmem: starter history:") || !strings.Contains(string(summaryLog), "starter brief for demo saved from README.md, AGENTS.md + history: 5 sessions (claude 3, codex 1, omp 1) (") {
+		t.Fatalf("summarize log misses starter lines:\n%s", summaryLog)
+	}
+}
+
+func TestStarterLogLinesNotDuplicatedForSummarizeLogWriter(t *testing.T) {
+	_, srv := newFakeServers(t, validSummary)
+	isolateEnv(t, srv.URL, srv.URL)
+	dir := writeDocs(t, map[string]string{"README.md": "# Demo\n"})
+	claudeFixture(t, dir, "s1", "claude-user-text", time.Hour)
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "recallmem", "summarize.log")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logw, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := brief.RunStarter(t.Context(), cfg, store.NewEngram(5*time.Second), "demo", dir, logw); err != nil {
+		logw.Close()
+		t.Fatal(err)
+	}
+	if err := logw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "recallmem: starter history:") != 1 || strings.Count(string(data), "recallmem: starter brief for demo saved from") != 1 {
+		t.Fatalf("starter log lines duplicated:\n%s", data)
 	}
 }
 
@@ -164,7 +210,7 @@ func TestStarterHistoryUnlistedRemoteSendsNothing(t *testing.T) {
 func TestStarterHistoryHugeStaysUnderBudget(t *testing.T) {
 	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
-	appendConfig(t, "[llm]\nmax_input_tokens = 4000\n") // 16000 bytes less the prompt
+	appendConfig(t, "[llm]\nmax_input_tokens = 4000\n[starter]\nmax_input_bytes = 8000\n") // starter and token ceilings both apply
 	dir := writeDocs(t, map[string]string{"README.md": "# Demo\nDOC-KEPT\n"})
 	for i, name := range []string{"newest", "mid", "oldest"} {
 		claudeFixture(t, dir, name, "HIST-"+name+" "+strings.Repeat("word ", 20000)+" END-"+name, time.Duration(i+1)*time.Hour)
@@ -176,7 +222,7 @@ func TestStarterHistoryHugeStaysUnderBudget(t *testing.T) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	body := fake.briefBodies[0]
-	if len(body) > 16000+2000 { // budget plus JSON framing and the system prompt's own margin
+	if len(body) > 9000 { // 8000-byte input cap plus system prompt and JSON framing
 		t.Fatalf("request is %d bytes, over the budget", len(body))
 	}
 	if !strings.Contains(body, "DOC-KEPT") || !strings.Contains(body, "HIST-newest") || !strings.Contains(body, "END-newest") {
@@ -196,12 +242,16 @@ func TestStarterHistoryZeroIsDocsOnly(t *testing.T) {
 	appendConfig(t, "[starter]\nhistory_sessions = 0\n")
 	dir := writeDocs(t, map[string]string{"README.md": "# Demo\nDOC-TEXT\n"})
 	claudeFixture(t, dir, "s1", "claude-user-text", time.Hour)
-	if _, log, err := starterRun(t, dir); err != nil {
+	_, log, err := starterRun(t, dir)
+	if err != nil {
 		t.Fatalf("%v\n%s", err, log)
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	if b := fake.briefBodies[0]; !strings.Contains(b, "DOC-TEXT") || strings.Contains(b, "claude-user-text") {
 		t.Fatalf("history_sessions = 0 must send docs only")
+	}
+	if strings.Contains(log, "+ history:") {
+		t.Fatalf("saved line should omit history when none was used: %s", log)
 	}
 }

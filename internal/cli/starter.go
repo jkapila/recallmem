@@ -23,6 +23,17 @@ var isTerminal = func() bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
+func existingBriefBytes(eng store.Store, project string) int {
+	obs, err := eng.RecentObservations(project, store.RecentFetchLimit)
+	if err == nil {
+		if current := brief.NewestBrief(obs); current != "" {
+			return len(current)
+		}
+	}
+	current, _ := brief.ReadLocalBrief(project)
+	return len(current)
+}
+
 // cmdStarter builds the starter brief for the folder now. It is never run by a hook, so it
 // may ask one question when the project is not yet allowed for a remote endpoint.
 func cmdStarter(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -63,6 +74,9 @@ func cmdStarter(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		switch {
 		case *yes:
 		case isTerminal():
+			if size := existingBriefBytes(eng, project); size > 0 {
+				fmt.Fprintf(stdout, "A brief already exists (%d KB); the starter will merge into it.\n", (size+1023)/1024)
+			}
 			fmt.Fprintf(stdout, "Send redacted summaries of %s to %s? [y/N] ", project, host)
 			ans, _ := bufio.NewReader(stdin).ReadString('\n')
 			if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {

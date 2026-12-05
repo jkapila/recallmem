@@ -41,7 +41,7 @@ func configPath() string {
 func TestStarterAsksThenAllowsAndBuilds(t *testing.T) {
 	fake, dir := starterRemote(t)
 	code, o := runStarterCmd(t, true, "y\n", "--cwd", dir)
-	if code != 0 || !strings.Contains(o, "Send redacted summaries of demo to llm.remote.example? [y/N] ") {
+	if code != 0 || !strings.Contains(o, "Send redacted summaries of demo to llm.remote.example? [y/N] ") || strings.Contains(o, "A brief already exists") {
 		t.Fatalf("code %d:\n%s", code, o)
 	}
 	cfg, _ := os.ReadFile(configPath())
@@ -53,6 +53,19 @@ func TestStarterAsksThenAllowsAndBuilds(t *testing.T) {
 	}
 	if len(fake.briefBodies) != 1 || !strings.Contains(o, "starter brief for demo saved") {
 		t.Fatalf("brief calls %d:\n%s", len(fake.briefBodies), o)
+	}
+}
+
+func TestStarterPromptNotesExistingBrief(t *testing.T) {
+	fake, dir := starterRemote(t)
+	existing := strings.Repeat("B", 1025)
+	fake.recent = []map[string]any{{"type": "project_brief", "content": existing}}
+	code, output := runStarterCmd(t, true, "y\n", "--cwd", dir)
+	if code != 0 || !strings.Contains(output, "A brief already exists (2 KB); the starter will merge into it.") {
+		t.Fatalf("code %d:\n%s", code, output)
+	}
+	if len(fake.briefBodies) != 1 || !strings.Contains(userContent(t, fake.briefBodies[0]), "CURRENT BRIEF:\n"+existing) {
+		t.Fatalf("existing brief was not passed to the starter: %d calls", len(fake.briefBodies))
 	}
 }
 
