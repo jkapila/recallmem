@@ -31,6 +31,9 @@
 # [brief]
 # seed_count = 20                          # session summaries that `brief --seed` reads (--count overrides)
 
+# [starter]
+# history_sessions = 5                      # past sessions of the folder (all agents) the starter brief reads with the docs; 0 = docs only
+
 # [inject]
 # max_bytes     = 6000                          # total cap on the session-start text
 # brief_bytes   = 1500                          # cap on the project brief when injected (keep max_bytes >= brief_bytes)

@@ -34,6 +34,8 @@ type Config struct {
 	AutoAllowNew   bool     // allow a new project without asking; weakens the privacy gate
 
 	BriefSeedCount int // session summaries that brief --seed reads
+	// StarterHistory is how many past sessions of the folder the starter brief reads; 0 turns it off.
+	StarterHistory int
 
 	// OldMaxTokens is set when the deprecated [summarize] max_tokens key is used.
 	OldMaxTokens bool
@@ -128,6 +130,7 @@ func DefaultConfig() Config {
 		Reasoning:            "default",
 		Redact:               true,
 		BriefSeedCount:       20,
+		StarterHistory:       5,
 		Checkpoint:           CheckpointConfig{EveryTools: 40, EveryMinutes: 20, MinNewTokens: 1500, Enabled: true},
 		Inject:               InjectConfig{MaxBytes: 6000, BriefBytes: 1500, RecentTitles: 15},
 		Fade:                 FadeConfig{RecentMaxAgeDays: 30, BriefFadeDays: 45, BriefKeep: []string{"Overall goal", "Decisions"}},
@@ -247,6 +250,13 @@ func LoadConfig() (Config, error) {
 			return cfg, fmt.Errorf("%s: %s must be a positive integer", path, key)
 		}
 		*dst = n
+	}
+	if v, ok := tbl["starter"]["history_sessions"]; ok {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return cfg, fmt.Errorf("%s: starter.history_sessions must be zero or a positive integer", path)
+		}
+		cfg.StarterHistory = n
 	}
 	// summarize.max_tokens is the old name of llm.max_input_tokens. It is read only
 	// when the new key is not set.
