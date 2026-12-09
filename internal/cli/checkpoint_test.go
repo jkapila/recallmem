@@ -295,3 +295,20 @@ func TestSessionEndAfterCheckpointSendsOnlyRemainder(t *testing.T) {
 		t.Fatalf("end summary topic key = %v", obs[1]["topic_key"])
 	}
 }
+
+func TestPreCompactCheckpointSkipsThresholds(t *testing.T) {
+	_, tr, _, started := checkpointEnv(t, "[checkpoint]\nevery_tools = 100\nevery_minutes = 600\nmin_new_tokens = 100000\n")
+	appendTranscript(t, tr, claudeEvent("user", "a prompt", 0), claudeEvent("assistant", "a reply", 1))
+	runCheckpointHook(t, "s-pc", tr) // a scan just now: PreCompact must not be debounced by it
+	if len(*started) != 0 {
+		t.Fatal("a plain hook started a run under the thresholds")
+	}
+	var out, errOut bytes.Buffer
+	in := fmt.Sprintf(`{"session_id":"s-pc","cwd":"/work/demo","transcript_path":%q,"hook_event_name":"PreCompact"}`, tr)
+	if code := Run([]string{"checkpoint", "--agent", "claude"}, strings.NewReader(in), &out, &errOut); code != 0 {
+		t.Fatalf("checkpoint = %d, stderr=%s", code, errOut.String())
+	}
+	if len(*started) != 1 || !strings.Contains(strings.Join((*started)[0], " "), "summarize-run --mode checkpoint --agent claude --session s-pc") {
+		t.Fatalf("started = %v, want one checkpoint run", *started)
+	}
+}

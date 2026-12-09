@@ -201,6 +201,7 @@ Each row is an event and the RecallMem command it runs. "none" means the agent h
 | Session start | `inject` (SessionStart) | `inject` (SessionStart) | `inject` (SessionStart), also starts `sweep` | `inject` (before the first prompt, via extension) | `inject` (via extension) |
 | After each tool call | `checkpoint` (PostToolUse) | `checkpoint` (PostToolUse) | `checkpoint` (PostToolUse) | `checkpoint` (turn_end) | `checkpoint` (turn_end) |
 | After each turn | `checkpoint` (Stop) | `checkpoint` (Stop) | `checkpoint` (Stop) | (turn_end) | (turn_end) |
+| Before compaction | `checkpoint` (PreCompact) | `checkpoint` (PreCompact) | none | not hooked | not hooked |
 | Session end | `summarize` (SessionEnd) | `summarize` (SessionEnd) | none (the sweep covers it) | `summarize` (session_shutdown) | `summarize` (session_shutdown) |
 
 Antigravity injects its reply as JSON, `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`, as its hooks doc requires.
@@ -208,6 +209,8 @@ Every hook reply is a JSON object on stdout.
 
 PostToolUse checkpoints mean a long turn still gets memory. A scan that runs less than 15 seconds after the last one returns
 at once, without reading the transcript. A scan reads only the bytes added since the last scan.
+A PreCompact hook skips that wait and the `every_tools`, `every_minutes` and `min_new_tokens` thresholds, so a long
+session that compacts and never fires SessionEnd still has its text checkpointed before compaction.
 
 ### Antigravity sweep
 
@@ -235,7 +238,7 @@ structure it does not know (a flow list, a second `extensions` key, an odd inden
 `~/.pi/agent/extensions/recallmem.ts`, which pi loads by itself. Both extensions only call the `recallmem` binary, whose absolute
 path is written into the copy. `uninstall` reverses both; a file that is not RecallMem's is never overwritten.
 
-`install` adds a `SessionStart` entry (`inject`), a `PostToolUse` and a `Stop` entry (`checkpoint`, 5 s timeout) and a `SessionEnd` entry (`summarize`), each running this binary by its absolute
+`install` adds a `SessionStart` entry (`inject`), a `PostToolUse`, a `Stop` and a `PreCompact` entry (`checkpoint`, 5 s timeout) and a `SessionEnd` entry (`summarize`), each running this binary by its absolute
 path. Add `--dry-run` to print the resulting JSON without writing anything. The rules:
 
 - Every other key and every other hook entry is kept. Running `install` twice adds nothing.
@@ -364,7 +367,7 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | Command | What it does |
 |---|---|
 | `recallmem init [--agent claude\|codex ...] [--seed N] [--dry-run]` | Sets up the config (only if missing), the hooks for each agent, runs doctor with `--no-llm`, and with `--seed N` seeds this folder's brief. |
-| `recallmem checkpoint --agent claude\|codex\|antigravity\|omp\|pi` | PostToolUse and Stop hook. Reads hook JSON on stdin; returns at once, and starts a checkpoint detached when a threshold is reached. See [Checkpoints](#checkpoints). |
+| `recallmem checkpoint --agent claude\|codex\|antigravity\|omp\|pi` | PostToolUse, Stop and PreCompact hook. Reads hook JSON on stdin; returns at once, and starts a checkpoint detached when a threshold is reached. See [Checkpoints](#checkpoints). |
 | `recallmem retry [--project P] [--dry-run] [--clear [--waiting]]` | Runs again, one at a time, each session whose last attempt failed and is not done, in the mode that failed. `--dry-run` lists them and makes no request. `--clear` drops the failed sessions from the queue for good (marks them done; `--waiting` also drops those waiting for allow). |
 | `recallmem starter [--cwd DIR] [--yes]` | Builds the starter brief for this folder now. For an unlisted project on a remote endpoint it asks once (or takes `--yes`), runs `allow`, then builds. Without a terminal or `--yes` it prints the `allow` command and sends nothing. |
 | `recallmem allow <project> [--dry-run]` | Lists the project in `privacy.remote_projects` with a text edit that keeps the comments. Backs up `config.toml` to `config.toml.bak` first and refuses a multi-line list. Marks the project allowed and summarizes, in the background, earlier sessions that waited for it. |

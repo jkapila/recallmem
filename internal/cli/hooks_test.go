@@ -369,14 +369,14 @@ func TestHooksBackupIsTheLatestOriginal(t *testing.T) {
 func TestHooksStatus(t *testing.T) {
 	hooksHome(t)
 	out, _, code := runHooks(t, "status", "--agent", "claude")
-	if code != 0 || !strings.Contains(out, "(file does not exist)") || strings.Count(out, "not installed") != 4 {
+	if code != 0 || !strings.Contains(out, "(file does not exist)") || strings.Count(out, "not installed") != 5 {
 		t.Fatalf("status before install = %d:\n%s", code, out)
 	}
 	if _, _, code := runHooks(t, "install", "--agent", "claude"); code != 0 {
 		t.Fatal("install failed")
 	}
 	out, _, _ = runHooks(t, "status", "--agent", "claude")
-	if strings.Count(out, ": installed") != 4 || strings.Contains(out, "not installed") {
+	if strings.Count(out, ": installed") != 5 || strings.Contains(out, "not installed") {
 		t.Fatalf("status after install:\n%s", out)
 	}
 }
@@ -399,5 +399,40 @@ func TestIsRecallMemCmdAcceptsQuotedPath(t *testing.T) {
 		if got := hooks.IsRecallMemCmd(cmd, "inject") || hooks.IsRecallMemCmd(cmd, "summarize"); got != want {
 			t.Errorf("isRecallMemCmd(%q) = %v, want %v", cmd, got, want)
 		}
+	}
+}
+
+func TestHooksInstallRegistersPreCompactOnce(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			home := hooksHome(t)
+			path := filepath.Join(home, ".claude", "settings.json")
+			if agent == "codex" {
+				path = filepath.Join(home, ".codex", "hooks.json")
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			other := `{"type":"command","command":"node save-before-compact.js"}`
+			if err := os.WriteFile(path, []byte(`{"hooks":{"PreCompact":[{"matcher":"manual","hooks":[`+other+`]}]}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if _, errOut, code := runHooks(t, "install", "--agent", agent); code != 0 {
+					t.Fatalf("install = %d, stderr=%s", code, errOut)
+				}
+			}
+			got := entriesOf(t, decodeDoc(t, readFile(t, path)), "PreCompact")
+			if len(got) != 2 || got[0]["command"] != "node save-before-compact.js" {
+				t.Fatalf("PreCompact entries = %v", got)
+			}
+			if c, _ := got[1]["command"].(string); !strings.HasSuffix(c, " checkpoint --agent "+agent) || got[1]["timeout"] != json.Number("5") {
+				t.Fatalf("PreCompact entry = %v", got[1])
+			}
+			out, _, _ := runHooks(t, "status", "--agent", agent)
+			if !strings.Contains(out, "PreCompact (checkpoint): installed") {
+				t.Fatalf("status:\n%s", out)
+			}
+		})
 	}
 }

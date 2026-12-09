@@ -281,7 +281,7 @@ func checkpointDue(st SessionState, cfg config.CheckpointConfig, at time.Time) b
 	return err == nil && at.Sub(last) >= time.Duration(cfg.EveryMinutes)*time.Minute
 }
 
-// CmdCheckpoint is the Stop hook. It returns at once: it either does nothing or
+// CmdCheckpoint is the PostToolUse, Stop and PreCompact hook. It returns at once: it either does nothing or
 // starts summarize-run --mode checkpoint detached.
 func CmdCheckpoint(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("checkpoint", flag.ContinueOnError)
@@ -336,7 +336,9 @@ func CheckpointIfDueTo(cfg config.Config, agent string, h agents.HookInput, logw
 		return err
 	}
 	at := state.Now()
-	if last, err := time.Parse(time.RFC3339Nano, st.LastScan); err == nil && at.Sub(last) < scanDebounce {
+	// PreCompact fires once before the context is compacted, so it is never debounced or held by a threshold.
+	compact := h.HookEventName == "PreCompact"
+	if last, err := time.Parse(time.RFC3339Nano, st.LastScan); err == nil && at.Sub(last) < scanDebounce && !compact {
 		return nil
 	}
 	if lockFresh(LockPath(dir, h.SessionID)) {
@@ -371,7 +373,7 @@ func CheckpointIfDueTo(cfg config.Config, agent string, h agents.HookInput, logw
 	if err := SaveSession(dir, h.SessionID, st); err != nil {
 		return err
 	}
-	if !checkpointDue(st, cfg.Checkpoint, at) || st.PendingTokens < cfg.Checkpoint.MinNewTokens {
+	if !compact && (!checkpointDue(st, cfg.Checkpoint, at) || st.PendingTokens < cfg.Checkpoint.MinNewTokens) {
 		return nil // keep counting; the next hook checks again
 	}
 	logPath, err := state.SummarizeLogPath()

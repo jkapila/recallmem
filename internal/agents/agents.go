@@ -23,6 +23,7 @@ type HookInput struct {
 	SessionID      string `json:"session_id"`
 	CWD            string `json:"cwd"`
 	TranscriptPath string `json:"transcript_path"`
+	HookEventName  string `json:"hook_event_name"` // PreCompact skips the checkpoint thresholds
 
 	ConversationID string   `json:"conversationId"`
 	AGTranscript   string   `json:"transcriptPath"`

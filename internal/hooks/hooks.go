@@ -19,7 +19,7 @@ import (
 
 // hookSpec is one RecallMem entry in an agent's hooks file.
 type hookSpec struct {
-	Event   string // SessionStart, Stop or SessionEnd
+	Event   string // SessionStart, PostToolUse, Stop, PreCompact or SessionEnd
 	sub     string // the recallmem subcommand the entry runs
 	matcher string // "" means the group has no matcher
 	timeout int    // seconds
@@ -30,12 +30,14 @@ var HookSpecs = map[string][]hookSpec{
 		{"SessionStart", "inject", "startup|resume|clear|compact", 10},
 		{"PostToolUse", "checkpoint", "", 5},
 		{"Stop", "checkpoint", "", 5},
+		{"PreCompact", "checkpoint", "", 5},
 		{"SessionEnd", "summarize", "", 5},
 	},
 	agents.AgentCodex: {
 		{"SessionStart", "inject", "startup|resume|clear", 10},
 		{"PostToolUse", "checkpoint", "", 5},
 		{"Stop", "checkpoint", "", 5},
+		{"PreCompact", "checkpoint", "", 5},
 		{"SessionEnd", "summarize", "", 5},
 	},
 	agents.AgentAntigravity: {

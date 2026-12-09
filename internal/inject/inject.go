@@ -124,6 +124,7 @@ func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMo
 	if err != nil {
 		return "", "", 0, err
 	}
+	warn, unsaved := UnsavedLine(project)
 	obs, err := eng.RecentObservations(project, store.RecentFetchLimit)
 	if err != nil {
 		return "", "", 0, err
@@ -133,14 +134,79 @@ func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMo
 		local, lerr := brief.ReadLocalBrief(project)
 		if len(obs) == 0 && local == "" && lerr == nil && mode != firstRunOff {
 			text, err := firstRunText(project, cwd, cfg, mode, logw)
-			return text, claudeNotice(nil, text), 0, err
+			text = withLine(text, warn)
+			return text, claudeNotice(nil, text, unsaved), 0, err
 		}
 		if local != "" {
 			obs = append([]store.Observation{{Type: store.BriefType, Content: local}}, obs...)
 		}
 	}
 	out, dropped := renderInjectWith(obs, cfg, RepoNowLine(cwd))
-	return out, claudeNotice(obs, out), dropped, nil
+	out = withLine(out, warn)
+	return out, claudeNotice(obs, out, unsaved), dropped, nil
+}
+
+// withLine adds line as a last block of text. An empty line leaves text as it is.
+func withLine(text, line string) string {
+	if line == "" {
+		return text
+	}
+	if text == "" {
+		return line + "\n"
+	}
+	return strings.TrimSuffix(text, "\n") + "\n\n" + line + "\n"
+}
+
+// UnsavedCounts counts the unfinished sessions of project that wait for consent or
+// whose last attempt failed. An empty project counts every session.
+func UnsavedCounts(ws []summarize.SessionState, project string) (waiting, failed int) {
+	for _, st := range ws {
+		// Only local fields: inject must not ask engram once per session file.
+		if project != "" && st.Project != project && st.WaitingAllow != project {
+			continue
+		}
+		if st.WaitingAllow != "" {
+			waiting++
+		} else {
+			failed++
+		}
+	}
+	return waiting, failed
+}
+
+// UnsavedLine is the one-line warning about sessions of project that were not saved,
+// and how many there are. Nothing to report gives "" and 0.
+func UnsavedLine(project string) (string, int) {
+	sp, err := state.StatePath()
+	if err != nil {
+		return "", 0
+	}
+	ws, _ := summarize.WaitingSessions(sp)
+	waiting, failed := UnsavedCounts(ws, project)
+	if waiting+failed == 0 {
+		return "", 0
+	}
+	var why []string
+	if waiting > 0 {
+		why = append(why, fmt.Sprintf("%d waiting for consent: run recallmem allow %s", waiting, project))
+	}
+	if failed > 0 {
+		why = append(why, fmt.Sprintf("%d failed: run recallmem retry", failed))
+	}
+	return fmt.Sprintf("RecallMem: %d sessions not saved (%s)", waiting+failed, strings.Join(why, "; ")), waiting + failed
+}
+
+// LatestSummaryAge is how long ago the newest session summary in obs ended, as "2h ago".
+func LatestSummaryAge(obs []store.Observation) (string, bool) {
+	o, ok := latestSessionSummary(obs)
+	if !ok {
+		return "", false
+	}
+	at, ok := summaryEnded(o)
+	if !ok {
+		return "", false
+	}
+	return ago(state.Now().Sub(at)), true
 }
 
 // injectConfig loads the config for the inject hook. A broken config is reported and
@@ -375,7 +441,7 @@ func ResumeLine(handoff string) string {
 // claudeNotice builds the multi-line notice Claude Code shows to the user while the full
 // text goes to the model's context. Missing parts are dropped; with no parts at all the
 // notice reports how much memory was loaded. The complete notice is capped at 700 runes.
-func claudeNotice(obs []store.Observation, out string) string {
+func claudeNotice(obs []store.Observation, out string, unsaved int) string {
 	var parts []string
 	if b := brief.NewestBrief(obs); b != "" {
 		parts = append(parts, fmt.Sprintf("brief %.1f KB", float64(len(b))/1024))
@@ -411,6 +477,9 @@ func claudeNotice(obs []store.Observation, out string) string {
 		if goal != "" {
 			details = append(details, "  "+formatLabel("Goal:", "\x1b[32m")+CutRunes(goal, claudeGoalRunes))
 		}
+	}
+	if unsaved > 0 {
+		parts = append(parts, fmt.Sprintf("not saved: %d", unsaved))
 	}
 	if len(parts) == 0 {
 		return fmt.Sprintf("RecallMem: %.1f KB of project memory loaded", float64(len(out))/1024)

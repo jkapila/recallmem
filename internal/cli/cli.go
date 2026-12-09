@@ -19,6 +19,7 @@ const usage = `usage:
   recallmem init [--agent claude|codex|antigravity ...] [--seed N] [--dry-run]  (config if missing, hooks, doctor, optional seed)
   recallmem checkpoint --agent claude|codex|antigravity  (hook: Stop; starts a rolling summary when a threshold is reached)
   recallmem summarize-run ...                 (internal: run detached by summarize or checkpoint)
+  recallmem status    [--cwd DIR]            (project, last summary age, brief size, unsaved sessions, last inject, catch-up)
   recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
   recallmem brief     [--cwd DIR] [--seed]    (prints the project brief; --seed builds one from past summaries)
   recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
@@ -59,6 +60,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return inject.CmdShow(args[1:], stdout, stderr)
 	case "brief":
 		return brief.CmdBrief(args[1:], stdout, stderr)
+	case "status":
+		return cmdStatus(args[1:], stdout, stderr)
 	case "doctor":
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "redact-check":
