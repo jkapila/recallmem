@@ -145,8 +145,8 @@ func starterHistory(cwd string, count, budget int, logw io.Writer) (string, map[
 		b.WriteString(head + text + "\n")
 		perAgent[s.Agent]++
 	}
-	line := fmt.Sprintf("recallmem: starter history: %d of %d sessions used %v, %d bytes; cut %d, dropped %d, private spans removed %d\n",
-		len(sessions)-dropped, len(sessions), perAgent, b.Len(), cut, dropped, private)
+	line := fmt.Sprintf("recallmem: starter history: %d of %d sessions used (%s), %d bytes; cut %d, dropped %d, private spans removed %d\n",
+		starterHistoryCount(perAgent), len(sessions), formatStarterAgents(perAgent), b.Len(), cut, dropped, private)
 	writeStarterLogLine(logw, line)
 	return b.String(), perAgent
 }
