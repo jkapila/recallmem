@@ -44,6 +44,7 @@ type fakeServers struct {
 	briefBodies  []string
 	observations []map[string]any
 	sessions     []map[string]any
+	ended        []string // ids from POST /sessions/{id}/end
 	projectCwd   string
 	recent       []map[string]any // rows served by GET /observations/recent
 	recentDown   bool             // /observations/recent answers 500
@@ -99,7 +100,27 @@ func newFakeServers(t *testing.T, summary string) (*fakeServers, *httptest.Serve
 		fs.sessions = append(fs.sessions, body)
 		fs.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
-		io.WriteString(w, `{"id":"ok","status":"created"}`)
+		json.NewEncoder(w).Encode(map[string]any{"id": body["id"], "status": "created"})
+	})
+	// Like engram: GET answers 404 for an unregistered id; POST .../end records the id.
+	mux.HandleFunc("GET /sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		for _, s := range fs.sessions {
+			if s["id"] == id {
+				json.NewEncoder(w).Encode(map[string]any{"id": id, "project": s["project"]})
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"error":"session not found"}`)
+	})
+	mux.HandleFunc("POST /sessions/{id}/end", func(w http.ResponseWriter, r *http.Request) {
+		fs.mu.Lock()
+		fs.ended = append(fs.ended, r.PathValue("id"))
+		fs.mu.Unlock()
+		io.WriteString(w, `{"status":"completed"}`)
 	})
 	mux.HandleFunc("/observations", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -203,6 +224,9 @@ func TestSummarizeRunEndToEnd(t *testing.T) {
 	}
 	if len(fake.sessions) != 2 || fake.sessions[0]["id"] != "s-claude-1" || fake.sessions[0]["project"] != "demo" {
 		t.Errorf("session registration = %v", fake.sessions)
+	}
+	if strings.Join(fake.ended, ",") != "s-claude-1,recallmem-brief-demo" {
+		t.Errorf("ended sessions = %v, want the summary session and the brief session", fake.ended)
 	}
 	if len(fake.observations) != 2 {
 		t.Fatalf("observations = %d, want the summary and the brief", len(fake.observations))

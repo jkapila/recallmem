@@ -205,10 +205,12 @@ func redactForLLM(cfg config.Config, text string) (string, []string, error) {
 // merge recover the brief when engram's newest rows no longer include it.
 func saveBrief(eng store.Store, project, cwd, content string) error {
 	sid := briefSessionID(project)
-	if err := eng.RegisterSession(sid, project, cwd); err != nil {
+	eff, _, err := eng.RegisterSession(sid, project, cwd) // the brief session is always RecallMem's, so it is always ended
+	if err != nil {
 		return err
 	}
-	if err := eng.SaveBrief(sid, project, content); err != nil {
+	defer eng.EndSession(eff) // never leave the brief session active: two active sessions block omitted-session writes
+	if err := eng.SaveBrief(eff, project, content); err != nil {
 		return err
 	}
 	path, err := BriefFile(project)

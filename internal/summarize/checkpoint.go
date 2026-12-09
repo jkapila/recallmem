@@ -52,6 +52,7 @@ type SessionState struct {
 	// privacy.remote_projects. Retry summarizes the session once the project is allowed.
 	WaitingAllow string `json:"waiting_allow,omitempty"`
 	ErrorAt      string `json:"error_at,omitempty"`
+	Project      string `json:"project,omitempty"` // the engram project the session was first saved under; engram rejects a later save under another (409)
 }
 
 // lockStale is how old a lock file may be before it is ignored (a crashed run).
@@ -91,7 +92,8 @@ func LoadSession(dir, id string) (SessionState, error) {
 	if err != nil {
 		return st, err
 	}
-	return st, json.Unmarshal(data, &st)
+	// Decoder, not Unmarshal: it ignores trailing bytes left by a racing writer.
+	return st, json.NewDecoder(bytes.NewReader(data)).Decode(&st)
 }
 
 // SaveSession writes the state through a temp file, so a crash never leaves half a file.
@@ -104,11 +106,19 @@ func SaveSession(dir, id string, st SessionState) error {
 		return err
 	}
 	path := filepath.Join(dir, sessionFileName(id)+".json")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, sessionFileName(id)+".*.tmp") // unique name: concurrent hooks no longer share one temp file
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(f.Name())
+		return werr
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func LockPath(dir, id string) string {
@@ -247,6 +257,20 @@ func estimateTokens(turns []transcripts.Turn) int {
 	return n / 4
 }
 
+// ended reports whether the session is in done.json and no hook has scanned it since.
+// Catch-up marks a session done after CatchUpQuiet without writes, but the user can come
+// back to it; a scan after the done time reopens it for checkpoints and the end summary.
+// Seconds are compared, as done.json keeps no more; a missing time counts as ended.
+func ended(done map[string]string, id string, st SessionState) bool {
+	at, ok := done[id]
+	if !ok {
+		return false
+	}
+	d, err := time.Parse(time.RFC3339, at)
+	scan, serr := time.Parse(time.RFC3339Nano, st.LastScan)
+	return err != nil || serr != nil || !scan.Truncate(time.Second).After(d)
+}
+
 // checkpointDue reports whether a threshold is reached. The time is compared
 // with the last checkpoint, so a state with no time must be given one first.
 func checkpointDue(st SessionState, cfg config.CheckpointConfig, at time.Time) bool {
@@ -381,9 +405,6 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 	if err != nil {
 		return err
 	}
-	if _, ok := done[h.SessionID]; ok {
-		return nil // the session already ended; SessionEnd owns the rest
-	}
 	if transcript == "" {
 		if transcript, err = transcripts.TranscriptPath(agent, h); err != nil {
 			return err
@@ -403,6 +424,9 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 	st, err := LoadSession(dir, h.SessionID)
 	if err != nil {
 		return err
+	}
+	if ended(done, h.SessionID, st) {
+		return nil // the session already ended; SessionEnd owns the rest
 	}
 	off, err := fitOffset(transcript, st.Offset, h.SessionID, logw)
 	if err != nil {
@@ -434,7 +458,7 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 		fmt.Fprintf(logw, "recallmem: session %s: skipped, too short (%d tokens)\n", h.SessionID, n)
 		return nil
 	}
-	project, err := eng.ProjectFor(h.CWD)
+	project, err := sessionProject(eng, st.Project, h.CWD)
 	if err != nil {
 		return err
 	}
@@ -460,5 +484,14 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 		s.Checkpointed = state.Now().UTC().Format(time.RFC3339)
 		s.PendingTools, s.PendingTokens = 0, 0
 		s.LastError, s.ErrorAt = "", ""
+		s.Project = project
 	})
+}
+
+// sessionProject keeps a session on its first project, even after it cds into a folder that names another.
+func sessionProject(eng store.Store, pinned, cwd string) (string, error) {
+	if pinned != "" {
+		return pinned, nil
+	}
+	return eng.ProjectFor(cwd)
 }

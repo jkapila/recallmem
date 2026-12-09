@@ -82,7 +82,10 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 	if err != nil {
 		return err
 	}
-	if _, ok := done[h.SessionID]; ok {
+	dir := SessionsDirFrom(statePath)
+	if st, err := LoadSession(dir, h.SessionID); err != nil {
+		return err
+	} else if ended(done, h.SessionID, st) {
 		return nil
 	}
 	if transcript == "" {
@@ -102,7 +105,6 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 	}
 	// Checkpoints may have summarized the start of the session. Then only the rest is read,
 	// and it is merged into the saved session summary.
-	dir := SessionsDirFrom(statePath)
 	release, ok, err := AcquireLock(LockPath(dir, h.SessionID), 5*time.Minute)
 	if err != nil {
 		return err
@@ -138,7 +140,7 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 		fmt.Fprintf(logw, "recallmem: session %s: skipped, too short (%d tokens)\n", h.SessionID, n)
 		return state.MarkDone(statePath, h.SessionID) // nothing worth a summary; do not retry
 	}
-	project, err := eng.ProjectFor(h.CWD)
+	project, err := sessionProject(eng, st.Project, h.CWD)
 	if err != nil {
 		return err
 	}

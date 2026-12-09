@@ -155,7 +155,7 @@ func CmdRetry(args []string, stdout, stderr io.Writer) int {
 	var todo []item
 	var stillWaiting []SessionState
 	for _, st := range waiting {
-		p, _ := eng.ProjectFor(st.CWD) // engram may be down; the project then shows as unknown
+		p, _ := sessionProject(eng, st.Project, st.CWD) // engram may be down; the project then shows as unknown
 		if *project != "" && p != *project {
 			continue
 		}

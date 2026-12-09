@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,7 +28,11 @@ type Store interface {
 	// RecentObservations returns the project's newest observations of every type, newest first.
 	RecentObservations(project string, limit int) ([]Observation, error)
 	// RegisterSession records a session before anything is saved under it.
-	RegisterSession(sessionID, project, cwd string) error
+	// It returns the effective id engram acknowledged (a "<id>:resume:N" continuation when the root already ended)
+	// and owned, true when RecallMem created that session: only an owned session may be ended.
+	RegisterSession(sessionID, project, cwd string) (eff string, owned bool, err error)
+	// EndSession ends a session RecallMem owns, so it never stays active and breaks omitted-session writes.
+	EndSession(sessionID string) error
 	// SaveSummary registers the session and upserts its summary.
 	SaveSummary(sessionID, project, cwd, content string) error
 	// SaveBrief upserts the project brief under a session that is already registered.
@@ -65,6 +70,9 @@ func (e *Engram) ProjectFor(cwd string) (string, error) {
 
 // ProjectInfo is projectFor plus the source engram reports for the name (for example "config" or "git_root").
 func (e *Engram) ProjectInfo(cwd string) (string, string, error) {
+	if p := configProject(cwd); p != "" {
+		return p, "config", nil // engram does not walk up from a subfolder
+	}
 	var out struct {
 		Project       string `json:"project"`
 		ProjectSource string `json:"project_source"`
@@ -107,31 +115,50 @@ func (e *Engram) RecentObservations(project string, limit int) ([]Observation, e
 
 // RegisterSession tells engram about a session before anything is saved under it.
 // resume lets a session that already ended be registered again without a conflict.
-func (e *Engram) RegisterSession(sessionID, project, cwd string) error {
-	if err := e.postJSON("/sessions", map[string]any{
+// engram answers an active id and a new id alike, so a GET first tells whether the id existed.
+func (e *Engram) RegisterSession(sessionID, project, cwd string) (string, bool, error) {
+	var probe struct{}
+	perr := e.GetJSON("/sessions/"+url.PathEscape(sessionID), nil, &probe)
+	missing := perr != nil && strings.Contains(perr.Error(), "HTTP 404") // any other failure: assume someone else owns it
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := e.postJSONOut("/sessions", map[string]any{
 		"id":             sessionID,
 		"project":        project,
 		"directory":      cwd,
 		"ownership_mode": "project_owned",
 		"resume":         true,
-	}); err != nil {
-		return fmt.Errorf("register session: %w", err)
+	}, &out); err != nil {
+		return "", false, fmt.Errorf("register session: %w", err)
 	}
-	return nil
+	if out.ID == "" || out.ID == sessionID {
+		return sessionID, missing, nil
+	}
+	return out.ID, true, nil
+}
+
+// EndSession ends a session in engram.
+func (e *Engram) EndSession(sessionID string) error {
+	return e.postJSON("/sessions/"+url.PathEscape(sessionID)+"/end", map[string]any{})
 }
 
 // SaveSummary registers the session with engram, then upserts its summary
 // under a topic key, so a retry replaces the same memory and never duplicates it.
 func (e *Engram) SaveSummary(sessionID, project, cwd, content string) error {
-	if err := e.RegisterSession(sessionID, project, cwd); err != nil {
+	eff, owned, err := e.RegisterSession(sessionID, project, cwd)
+	if err != nil {
 		return err
+	}
+	if owned {
+		defer e.EndSession(eff) // best effort; the agent's own live session (e.g. the Claude engram plugin's) is never ended
 	}
 	short := sessionID
 	if len(short) > 8 {
 		short = short[:8]
 	}
 	if err := e.postJSON("/observations", map[string]any{
-		"session_id": sessionID,
+		"session_id": eff,
 		"type":       SessionSummaryType,
 		"title":      "Session summary " + short,
 		"content":    content,
@@ -171,7 +198,9 @@ func (e *Engram) GetJSON(path string, q url.Values, out any) error {
 	return json.Unmarshal(data, out)
 }
 
-func (e *Engram) postJSON(path string, body any) error {
+func (e *Engram) postJSON(path string, body any) error { return e.postJSONOut(path, body, nil) }
+
+func (e *Engram) postJSONOut(path string, body any, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -185,5 +214,38 @@ func (e *Engram) postJSON(path string, body any) error {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("engram %s: HTTP %d: %s", path, resp.StatusCode, textcut.Truncate(string(data), 200))
 	}
+	if out != nil {
+		_ = json.Unmarshal(data, out)
+	}
 	return nil
+}
+
+// configProject walks up from cwd to the first .engram/config.json that names a project,
+// stopping at the first git repo root so a config above a repo never overrides engram's git naming.
+func configProject(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	d, err := filepath.Abs(cwd)
+	if err != nil {
+		return ""
+	}
+	for {
+		if b, err := os.ReadFile(filepath.Join(d, ".engram", "config.json")); err == nil {
+			var c struct {
+				Name string `json:"project_name"`
+			}
+			if json.Unmarshal(b, &c) == nil && c.Name != "" {
+				return c.Name
+			}
+		}
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return ""
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return ""
+		}
+		d = parent
+	}
 }

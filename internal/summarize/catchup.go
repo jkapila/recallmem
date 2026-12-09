@@ -102,7 +102,7 @@ func LaunchCatchUp(current string, stderr io.Writer) {
 	}
 }
 
-// catchUpSessions lists the sessions the pass takes, oldest transcript first: not done,
+// catchUpSessions lists the sessions the pass takes, oldest transcript first: not ended,
 // no recorded failure (retry's) and not waiting for allow (allow's), not current, and a
 // transcript that exists and was last written at least CatchUpQuiet ago. Antigravity
 // sessions are the sweep's.
@@ -131,7 +131,7 @@ func catchUpSessions(statePath, current string) ([]SessionState, error) {
 			st.LastError != "" || st.WaitingAllow != "" {
 			continue
 		}
-		if _, ok := done[st.Session]; ok {
+		if ended(done, st.Session, st) {
 			continue
 		}
 		fi, err := os.Stat(st.Transcript)
