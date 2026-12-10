@@ -121,19 +121,22 @@ func CmdShow(args []string, stdout, stderr io.Writer) int {
 // titles were cut to fit the budget. A project with no observations and no local
 // brief is new: it gets the first-session block.
 func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMode, logw io.Writer) (string, string, int, error) {
-	project, err := eng.ProjectFor(cwd)
+	project, source, err := eng.ProjectInfo(cwd)
 	if err != nil {
 		return "", "", 0, err
 	}
 	warn, unsaved := UnsavedLine(project)
-	obs, err := eng.RecentObservations(project, store.RecentFetchLimit)
-	if err != nil {
+	var obs []store.Observation
+	offline := source == store.SourceLocal
+	if offline {
+		obs = localLastSession(project)
+	} else if obs, err = eng.RecentObservations(project, store.RecentFetchLimit); err != nil {
 		return "", "", 0, err
 	}
 	// Engram may have lost the brief (it reads only its newest rows); the local copy fills in.
 	if brief.NewestBrief(obs) == "" {
 		local, lerr := brief.ReadLocalBrief(project)
-		if len(obs) == 0 && local == "" && lerr == nil && mode != firstRunOff {
+		if !offline && len(obs) == 0 && local == "" && lerr == nil && mode != firstRunOff {
 			text, err := firstRunText(project, cwd, cfg, mode, logw)
 			text = withLine(text, warn)
 			return text, claudeNotice(nil, text, unsaved), 0, err
@@ -147,6 +150,9 @@ func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMo
 		fmt.Fprintf(logw, "recallmem: inject: memory not read: %v\n", merr)
 	}
 	out, dropped := renderInjectMem(obs, cfg, RepoNowLine(cwd), project, mem)
+	if offline && out != "" {
+		out = OfflineLine + "\n\n" + out
+	}
 	out = withLine(out, warn)
 	return out, claudeNotice(obs, out, unsaved), dropped, nil
 }
@@ -813,4 +819,35 @@ func newerHandoff(items []memory.Item, latest store.Observation, haveSummary boo
 		return nil
 	}
 	return best
+}
+
+// OfflineLine tops output built from local copies because engram could not be reached.
+const OfflineLine = "(offline: engram unreachable; local copies)"
+
+// localLastSession is the newest local session state of project that has a summary, as a
+// session_summary observation. A state matches by its Project, or by its CWD resolving to project.
+func localLastSession(project string) []store.Observation {
+	dir, err := summarize.SessionsDir()
+	if err != nil {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	var best summarize.SessionState
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		var st summarize.SessionState
+		if err != nil || json.Unmarshal(data, &st) != nil || strings.TrimSpace(st.Summary) == "" {
+			continue
+		}
+		if st.Project != project && (st.Project != "" || store.LocalProject(st.CWD) != project) {
+			continue
+		}
+		if best.Summary == "" || st.Checkpointed > best.Checkpointed { // RFC 3339 strings sort by time
+			best = st
+		}
+	}
+	if best.Summary == "" {
+		return nil
+	}
+	return []store.Observation{{Type: store.SessionSummaryType, Content: best.Summary, CreatedAt: best.Checkpointed}}
 }

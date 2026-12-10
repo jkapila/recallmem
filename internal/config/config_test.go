@@ -196,7 +196,7 @@ func TestLimitDefaults(t *testing.T) {
 	cfg := DefaultConfig()
 	want := Config{
 		Checkpoint: CheckpointConfig{EveryTools: 40, EveryMinutes: 20, MinNewTokens: 1500, Enabled: true},
-		Inject:     InjectConfig{MaxBytes: 6000, BriefBytes: 1500, MemoryBytes: 2500, RecentTitles: 15},
+		Inject:     InjectConfig{MaxBytes: 6000, BriefBytes: 3000, MemoryBytes: 2500, RecentTitles: 15},
 		Fade:       FadeConfig{RecentMaxAgeDays: 30, BriefFadeDays: 45, BriefKeep: []string{"Overall goal", "Decisions"}},
 	}
 	if cfg.MaxOutputTokens != 2000 || cfg.BriefMaxOutputTokens != 1000 || cfg.MaxInputTokens != 8000 {
@@ -258,7 +258,7 @@ func TestLimitValidation(t *testing.T) {
 }
 
 func TestLimitInjectWarning(t *testing.T) {
-	writeConfigFile(t, "[inject]\nmax_bytes = 1000\nbrief_bytes = 1500\n")
+	writeConfigFile(t, "[inject]\nmax_bytes = 1000\nbrief_bytes = 3000\n")
 	cfg, err := LoadConfig()
 	if err != nil {
 		t.Fatal(err)

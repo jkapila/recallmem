@@ -3,6 +3,7 @@ package hooks
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -129,5 +130,23 @@ func TestResolveRulesKeepsDanglingSymlink(t *testing.T) {
 	os.Symlink("nodir/B.md", bad)
 	if _, err := resolveRules(bad); err == nil {
 		t.Fatal("no error for missing target folder")
+	}
+}
+
+func TestBlockStatusUnreadableVsMissing(t *testing.T) {
+	d := t.TempDir()
+	if got := BlockStatus(filepath.Join(d, "missing.md")); got != "missing" {
+		t.Fatalf("missing file gave %q, want missing", got)
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 000 is not enforced on Windows or for root")
+	}
+	p := filepath.Join(d, "GEMINI.md")
+	if err := os.WriteFile(p, []byte("# rules\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
+	if got := BlockStatus(p); got != UnreadableStatus {
+		t.Fatalf("unreadable file gave %q, want %q", got, UnreadableStatus)
 	}
 }

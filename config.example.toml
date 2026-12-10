@@ -37,7 +37,7 @@
 
 # [inject]
 # max_bytes     = 6000                          # total cap on the session-start text
-# brief_bytes   = 1500                          # cap on the project brief when injected (keep max_bytes >= brief_bytes)
+# brief_bytes   = 3000                          # cap on the project brief when injected (keep max_bytes >= brief_bytes)
 # memory_bytes = 2500                          # ceiling for the Memory block (saved facts, decisions); keys over it are listed, not shown
 # recent_titles = 15                            # observation titles under Recent memory
 

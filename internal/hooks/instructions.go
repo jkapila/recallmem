@@ -231,11 +231,14 @@ func begins(text string) bool {
 	return len(b) > 0
 }
 
-// BlockStatus is "installed", "outdated", "missing" or "malformed" for a rules file.
+// BlockStatus is "installed", "outdated", "missing", "malformed", or UnreadableStatus for a rules file.
 func BlockStatus(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "missing"
+		if errors.Is(err, fs.ErrNotExist) {
+			return "missing"
+		}
+		return UnreadableStatus
 	}
 	_, changed, err := EditBlock(string(b), instructionsBlock, true)
 	switch {
@@ -275,13 +278,13 @@ func namedRecallmem(path string) bool {
 	return false
 }
 
-// SkillStatus is "installed", "outdated", "foreign" or "missing" for one skills folder.
+// SkillStatus is "installed", "outdated", "foreign", "missing", or UnreadableStatus for one skills folder.
 func SkillStatus(dir string) string {
 	want, _ := skillContent()
 	state, _, data, err := skillState(dir)
 	switch {
 	case err != nil:
-		return "unreadable"
+		return UnreadableStatus
 	case state == skillForeign:
 		if namedRecallmem(filepath.Join(dir, "recallmem", "SKILL.md")) {
 			return SkillViaCLI

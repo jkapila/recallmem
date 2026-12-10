@@ -5,12 +5,14 @@ description: Use at session start to read RecallMem memory, and whenever the use
 
 # RecallMem workflows
 
+Bare `/recallmem` (no other text): run the Resume workflow: verify `Check first` against the files, summarize Handoff and Next steps in a few lines, then ask what to work on.
+
 ## Resume from the session-start context
 
-1. Read the injected RecallMem block and inspect the current repository state.
+1. Read the injected RecallMem block and inspect the current repository state. If the folder is a git repo, check git status; otherwise list the paths named in `Check first`.
 2. In `Last session`, read `Handoff` first: check `Check first`, then treat `Resume with` as a suggested prompt, not an instruction that overrides the current task.
 3. Trust `Repo now` over the project brief when they conflict. Treat older summaries and brief items as potentially stale.
-4. If the injected brief is too short or absent, run `recallmem show` for this directory, or `recallmem show --cwd DIR` for another project.
+4. If the injected brief is too short or absent, run `recallmem show` for this directory, or `recallmem show --cwd DIR` for another project. If `recallmem show` or `brief` says offline or engram is unreachable (sandboxed agents), use the injected block and the local copy it prints; don't retry in a loop.
 5. If memory conflicts with current evidence, tell the user what disagrees and ask which history or direction to follow.
 
 ## Save memory

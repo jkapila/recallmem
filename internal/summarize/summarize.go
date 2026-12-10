@@ -49,6 +49,7 @@ Bullet list of what remains.
 ## Handoff
 Resume with: <one prompt the user can paste to start the next session, naming the first concrete task>
 Check first: <what to verify before continuing, e.g. uncommitted work, failing tests, unpushed commits; or 'nothing'>
+In both Handoff lines, name exact workspace-relative file paths (e.g. gtm/scraped/v4/S-INTL-APAC/p14.json), not human labels.
 
 ## Relevant files
 Bullet list of file paths mentioned in the session.

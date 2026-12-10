@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jkapila/recallmem/internal/agents"
@@ -124,12 +125,20 @@ func checkConfig(r *doctorReport) config.Config {
 	return cfg
 }
 
+func isConnRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(strings.ToLower(err.Error()), "connection refused")
+}
+
 func checkEngram(r *doctorReport, eng *store.Engram) {
 	var health struct {
 		Version string `json:"version"`
 	}
 	if err := eng.GetJSON("/health", nil, &health); err != nil {
-		r.line("✗", fmt.Sprintf("engram: %s is not reachable (%v)", eng.Base, err))
+		msg := fmt.Sprintf("engram: %s is not reachable (%v)", eng.Base, err)
+		if isConnRefused(err) {
+			msg += " (if this agent runs commands in a sandbox, localhost may be blocked; run doctor from a normal terminal)"
+		}
+		r.line("✗", msg)
 		return
 	}
 	r.line("✓", fmt.Sprintf("engram: %s healthy, version %s", eng.Base, health.Version))
@@ -223,7 +232,11 @@ func checkHooks(r *doctorReport) {
 		}
 		root, _, existed, err := hooks.ReadHookDoc(path)
 		if err != nil {
-			r.line("!", fmt.Sprintf("hooks %s: %v", agent, err))
+			if hooks.IsReadError(err) {
+				r.line("!", fmt.Sprintf("hooks %s: %s: %s", agent, path, hooks.UnreadableStatus))
+			} else {
+				r.line("!", fmt.Sprintf("hooks %s: %v", agent, err))
+			}
 			continue
 		}
 		if !existed {
@@ -269,12 +282,20 @@ func checkExtension(r *doctorReport, agent string) {
 		return
 	}
 	state, err := hooks.ExtensionFileState(t.File)
-	if err != nil || state != hooks.ExtSame {
+	if err != nil {
+		r.line("!", fmt.Sprintf("hooks %s: %s: %s", agent, t.File, hooks.UnreadableStatus))
+		return
+	}
+	if state != hooks.ExtSame {
 		r.line("!", fmt.Sprintf("hooks %s: extension not installed at %s", agent, t.File))
 		return
 	}
 	if agent == agents.AgentOMP {
 		data, err := os.ReadFile(t.Config)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			r.line("!", fmt.Sprintf("hooks %s: %s: %s", agent, t.Config, hooks.UnreadableStatus))
+			return
+		}
 		if _, changed, perr := hooks.EditOmpConfig(string(data), t.Entry, true); err != nil || perr != nil || changed {
 			r.line("!", fmt.Sprintf("hooks %s: extension file present but not listed in %s", agent, t.Config))
 			return

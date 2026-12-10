@@ -42,6 +42,7 @@ No title line, no word or byte counts.
 One or two sentences on what the project itself is for and is building toward. It is not the current task, and it is not writing a brief.
 
 ## Current state
+At most 10 bullets, newest first, one line each. Fold older state into Decisions if it is durable, otherwise drop it.
 Bullet list of what works and what is in progress.
 
 ## Decisions
@@ -54,8 +55,8 @@ Bullet list of ideas not yet decided.
 Bullet list of gotchas to avoid.
 
 Write no ids, hashes, review or lineage tokens, and no commit SHAs longer than 7 characters.
-At most 5 bullets per section, one line each.
-Keep the whole brief under 250 words, and about {BRIEF_BYTES} bytes. Do not invent facts that are not in the input.`
+At most 5 bullets per section (Current state: at most 10), one line each.
+Keep the whole brief under 400 words, and about {BRIEF_BYTES} bytes. Do not invent facts that are not in the input.`
 
 // briefSessionID is the engram session that brief observations are written under.
 // The brief belongs to the project, not to one session.
@@ -379,10 +380,20 @@ func CmdBrief(args []string, stdout, stderr io.Writer) int {
 		*cwd = wd
 	}
 	eng := store.NewEngram(10 * time.Second)
-	project, err := eng.ProjectFor(*cwd)
+	project, source, err := eng.ProjectInfo(*cwd)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem brief:", err)
 		return 1
+	}
+	if source == store.SourceLocal && !*seed { // engram unreachable: print the local copy
+		b, err := ReadLocalBrief(project)
+		if err != nil || b == "" {
+			fmt.Fprintf(stderr, "recallmem brief: engram unreachable and no local brief for %s\n", project)
+			return 1
+		}
+		fmt.Fprintln(stdout, "(offline: engram unreachable; local copies)")
+		fmt.Fprintln(stdout, b)
+		return 0
 	}
 	if !*seed {
 		b, err := currentBrief(eng, project)

@@ -31,6 +31,10 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	eng := store.NewEngram(3 * time.Second)
 	project, source, err := eng.ProjectInfo(*cwd)
+	if err == nil && source == store.SourceLocal { // engram unreachable: status reports it as down
+		_, err = eng.ProjectFor(*cwd)
+		project = ""
+	}
 	if err != nil {
 		fmt.Fprintf(stdout, "engram:        down (%v)\n", err)
 	} else {

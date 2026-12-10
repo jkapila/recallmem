@@ -98,6 +98,16 @@ func isOurs(cmd, sub, agent string) bool {
 	return IsRecallMemCmd(cmd, sub) && strings.Contains(cmd, " --agent "+agent)
 }
 
+// UnreadableStatus is reported when a hooks or rules file cannot be read (e.g. in a sandbox).
+const UnreadableStatus = "cannot check from here (no read access; sandboxed agent?)"
+
+// IsReadError reports whether err is a filesystem read error (such as permission denied)
+// rather than a parse or format error.
+func IsReadError(err error) bool {
+	var pe *os.PathError
+	return !errors.Is(err, fs.ErrNotExist) && (errors.As(err, &pe) || os.IsPermission(err))
+}
+
 // ReadHookDoc parses a hooks file. A missing file is an empty object. Anything
 // that is not one JSON object is an error, and the caller then writes nothing.
 func ReadHookDoc(path string) (root map[string]any, orig []byte, existed bool, err error) {
@@ -370,11 +380,19 @@ func CmdHooks(args []string, stdout, stderr io.Writer) int {
 	}
 	path, err := HookFile(*agent)
 	if err != nil {
+		if action == "status" && IsReadError(err) {
+			fmt.Fprintf(stdout, "%s hooks in %s: %s\n", *agent, path, UnreadableStatus)
+			return 0
+		}
 		fmt.Fprintln(stderr, "recallmem hooks:", err)
 		return 1
 	}
 	root, orig, existed, err := ReadHookDoc(path)
 	if err != nil {
+		if action == "status" && IsReadError(err) {
+			fmt.Fprintf(stdout, "%s hooks in %s: %s\n", *agent, path, UnreadableStatus)
+			return 0
+		}
 		fmt.Fprintln(stderr, "recallmem hooks:", err)
 		return 1
 	}
@@ -389,6 +407,10 @@ func CmdHooks(args []string, stdout, stderr io.Writer) int {
 		changed, err = uninstallHooks(root, *agent)
 	}
 	if err != nil {
+		if action == "status" && IsReadError(err) {
+			fmt.Fprintf(stdout, "%s hooks in %s: %s\n", *agent, path, UnreadableStatus)
+			return 0
+		}
 		fmt.Fprintln(stderr, "recallmem hooks:", err)
 		return 1
 	}
@@ -415,6 +437,10 @@ func CmdHooks(args []string, stdout, stderr io.Writer) int {
 		err = writeHookDoc(path, data, orig, existed)
 	}
 	if err != nil {
+		if action == "status" && IsReadError(err) {
+			fmt.Fprintf(stdout, "%s hooks in %s: %s\n", *agent, path, UnreadableStatus)
+			return 0
+		}
 		fmt.Fprintln(stderr, "recallmem hooks:", err)
 		return 1
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -86,6 +87,9 @@ func TestDoctorEngramDown(t *testing.T) {
 	}
 	if !strings.Contains(out, "✗ engram") {
 		t.Fatalf("output lacks the engram failure:\n%s", out)
+	}
+	if !strings.Contains(out, "if this agent runs commands in a sandbox, localhost may be blocked; run doctor from a normal terminal") {
+		t.Fatalf("output lacks the sandbox hint for connection refused:\n%s", out)
 	}
 }
 
@@ -194,5 +198,56 @@ func TestDoctorFlagsInjectFailure(t *testing.T) {
 	code, out := runDoctor(t, "--no-llm", "--cwd", "/work/other")
 	if code == 0 || !strings.Contains(out, "✗ inject: prints nothing for /work/other") {
 		t.Fatalf("exit %d, want an inject failure line:\n%s", code, out)
+	}
+}
+
+func TestDoctorUnreadableHooksAndRules(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 000 is not enforced on Windows or for root")
+	}
+	_, srv := newFakeServers(t, "OK")
+	isolateEnv(t, srv.URL, srv.URL)
+	home := os.Getenv("HOME")
+
+	// Antigravity hooks.json and GEMINI.md exist but are unreadable; Claude's settings.json is missing.
+	agHooks := filepath.Join(home, ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(agHooks), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agHooks, []byte(`{}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(agHooks, 0o600) })
+
+	agRules := filepath.Join(home, ".gemini", "GEMINI.md")
+	if err := os.WriteFile(agRules, []byte("# rules\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(agRules, 0o600) })
+
+	code, out := runDoctor(t, "--cwd", "/work/demo", "--no-llm")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 (unreadable files are warnings):\n%s", code, out)
+	}
+
+	var hooksAgLine, hooksClaudeLine, instrAgLine string
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.Contains(line, "hooks antigravity:"):
+			hooksAgLine = line
+		case strings.Contains(line, "hooks claude:"):
+			hooksClaudeLine = line
+		case strings.Contains(line, "instructions antigravity:"):
+			instrAgLine = line
+		}
+	}
+	if !strings.HasPrefix(hooksAgLine, "! ") || !strings.Contains(hooksAgLine, "cannot check from here") || strings.Contains(hooksAgLine, "not installed") {
+		t.Errorf("unexpected hooks antigravity line: %q", hooksAgLine)
+	}
+	if !strings.HasPrefix(hooksClaudeLine, "! ") || !strings.Contains(hooksClaudeLine, "not installed") {
+		t.Errorf("missing hooks file should still report not installed: %q", hooksClaudeLine)
+	}
+	if !strings.HasPrefix(instrAgLine, "! ") || !strings.Contains(instrAgLine, "cannot check from here") || strings.Contains(instrAgLine, "missing") {
+		t.Errorf("unexpected instructions antigravity line: %q", instrAgLine)
 	}
 }

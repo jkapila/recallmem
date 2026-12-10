@@ -521,8 +521,8 @@ func TestStoredBriefFullInjectedBriefTrimmed(t *testing.T) {
 	isolateEnv(t, srv.URL, srv.URL)
 	var reply strings.Builder
 	reply.WriteString("## Overall goal\nShip retry.\n## Current state\n")
-	for i := 0; i < 40; i++ {
-		fmt.Fprintf(&reply, "- item %02d %s\n", i, strings.Repeat("w", 50))
+	for i := 0; i < 28; i++ {
+		fmt.Fprintf(&reply, "- item %02d %s\n", i, strings.Repeat("w", 100))
 	}
 	fake.briefReply = reply.String()
 	runSummarize(t, "s-1", claudeTranscript(t, "prompt"))
@@ -532,7 +532,7 @@ func TestStoredBriefFullInjectedBriefTrimmed(t *testing.T) {
 		t.Fatalf("brief observations = %d", len(briefs))
 	}
 	saved := briefs[0]["content"].(string)
-	if len(saved) <= config.DefaultConfig().Inject.BriefBytes || strings.Contains(saved, "(trimmed)") || !strings.Contains(saved, "- item 39") {
+	if len(saved) <= config.DefaultConfig().Inject.BriefBytes || strings.Contains(saved, "(trimmed)") || !strings.Contains(saved, "- item 27") {
 		t.Fatalf("saved brief was cut: %d bytes", len(saved))
 	}
 

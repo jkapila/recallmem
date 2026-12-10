@@ -4,6 +4,7 @@ package store
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -67,12 +68,51 @@ func NewEngram(timeout time.Duration) *Engram {
 // ProjectFor asks engram which project a working directory belongs to, using
 // engram's own rules (.engram/config.json, git remote, git root, folder name).
 func (e *Engram) ProjectFor(cwd string) (string, error) {
-	project, _, err := e.ProjectInfo(cwd)
+	project, _, err := e.engramProject(cwd)
 	return project, err
 }
 
-// ProjectInfo is projectFor plus the source engram reports for the name (for example "config" or "git_root").
+// SourceLocal is the project source when engram was unreachable and the name came from local rules.
+const SourceLocal = "local"
+
+// ProjectInfo is ProjectFor plus the source of the name. When engram cannot be reached at all
+// (a sandboxed agent) the name is resolved locally and the source is SourceLocal.
 func (e *Engram) ProjectInfo(cwd string) (string, string, error) {
+	p, src, err := e.engramProject(cwd)
+	var ue *url.Error
+	if err != nil && errors.As(err, &ue) {
+		if p := LocalProject(cwd); p != "" {
+			return p, SourceLocal, nil
+		}
+	}
+	return p, src, err
+}
+
+// LocalProject names cwd's project without engram: the .engram/config.json walk-up, else the
+// git root's folder name, else cwd's folder name, lowercased as engram names them.
+func LocalProject(cwd string) string {
+	if p := configProject(cwd); p != "" {
+		return p
+	}
+	d, err := filepath.Abs(cwd)
+	if cwd == "" || err != nil {
+		return ""
+	}
+	root := d
+	for dir := d; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			root = dir
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	return strings.ToLower(filepath.Base(root))
+}
+
+// engramProject is projectFor plus the source engram reports for the name (for example "config" or "git_root").
+func (e *Engram) engramProject(cwd string) (string, string, error) {
 	if p := configProject(cwd); p != "" {
 		return p, "config", nil // engram does not walk up from a subfolder
 	}
