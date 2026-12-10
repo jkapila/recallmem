@@ -9,3 +9,5 @@
 - If memory appears wrong or stale, explain the conflict and ask the user what to trust. `recallmem show` prints what inject would give now; `recallmem brief` prints the stored project brief.
 
 For deeper memory searches or RecallMem setup and privacy workflows, follow `skills/recallmem/SKILL.md`.
+
+The rules block `instructions/recallmem.block.md` (save-memory lines, skill pointer) is installed into each agent's global rules file by `recallmem init` or `recallmem instructions install --agent X`; copy it here only for agents with no global rules file (omp, pi).

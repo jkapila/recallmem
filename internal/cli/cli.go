@@ -16,7 +16,7 @@ const usage = `usage:
   recallmem summarize --agent claude|codex|antigravity   (hook: SessionEnd; reads hook JSON on stdin)
   recallmem inject    --agent claude|codex|antigravity   (hook: SessionStart; prints context to stdout)
   recallmem show      [--cwd DIR]            (prints what inject would print, for humans)
-  recallmem init [--agent claude|codex|antigravity ...] [--seed N] [--dry-run]  (config if missing, hooks, doctor, optional seed)
+  recallmem init [--agent claude|codex|antigravity ...] [--seed N] [--no-instructions] [--dry-run]  (config if missing, hooks, rules block and skill, doctor, optional seed)
   recallmem checkpoint --agent claude|codex|antigravity  (hook: Stop; starts a rolling summary when a threshold is reached)
   recallmem summarize-run ...                 (internal: run detached by summarize or checkpoint)
   recallmem status    [--cwd DIR]            (project, last summary age, brief size, unsaved sessions, last inject, catch-up)
@@ -32,6 +32,9 @@ const usage = `usage:
   recallmem deny P [--dry-run]            (records that P is refused; RecallMem does not ask again; the config is unchanged)
   recallmem version | --version           (prints the version)
   recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]  (registers the SessionStart/SessionEnd hooks)
+  recallmem save fact|decision|user|handoff "key: value" [#tag ...] [--cwd DIR]  (saves a memory item; the same key replaces the old value)
+  recallmem forget "key" [--cwd DIR]      (retires a memory item; it stays in the file as history)
+  recallmem instructions install|uninstall|status --agent claude|codex|antigravity|omp|pi [--dry-run]  (global rules block and recallmem skill)
 `
 
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -82,6 +85,12 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdDeny(args[1:], stdout, stderr)
 	case "hooks":
 		return hooks.CmdHooks(args[1:], stdout, stderr)
+	case "save":
+		return cmdSave(args[1:], stdout, stderr)
+	case "forget":
+		return cmdForget(args[1:], stdout, stderr)
+	case "instructions":
+		return hooks.CmdInstructions(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2

@@ -545,10 +545,10 @@ func TestStoredBriefFullInjectedBriefTrimmed(t *testing.T) {
 		t.Fatalf("show = %d, stderr=%s", code, errOut.String())
 	}
 	text := out.String()
-	if !strings.Contains(text, "\n(trimmed)\n") {
-		t.Fatalf("injected brief lacks the trimmed mark:\n%s", text)
+	if !strings.Contains(text, "\n\n(dropped: ") {
+		t.Fatalf("injected brief lacks the dropped line:\n%s", text)
 	}
-	body := text[len("## Project brief\n"):strings.Index(text, "\n(trimmed)")]
+	body := text[len("## Project brief\n"):strings.Index(text, "\n\n(dropped: ")]
 	if len(body) > config.DefaultConfig().Inject.BriefBytes || !strings.HasSuffix(body, "w") {
 		t.Fatalf("injected brief is %d bytes, cut mid-bullet or over brief_bytes", len(body))
 	}

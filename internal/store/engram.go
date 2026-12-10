@@ -37,6 +37,8 @@ type Store interface {
 	SaveSummary(sessionID, project, cwd, content string) error
 	// SaveBrief upserts the project brief under a session that is already registered.
 	SaveBrief(sessionID, project, content string) error
+	// SaveMemory upserts the project memory file under a session that is already registered.
+	SaveMemory(sessionID, project, content string) error
 }
 
 var _ Store = (*Engram)(nil)
@@ -46,6 +48,7 @@ const (
 	RecentFetchLimit   = 200 // observations read to find the last summary
 	SessionSummaryType = "session_summary"
 	BriefType          = "project_brief"
+	MemoryType         = "project_facts"
 )
 
 type Engram struct {
@@ -179,6 +182,18 @@ func (e *Engram) SaveBrief(sessionID, project, content string) error {
 		"content":    content,
 		"project":    project,
 		"topic_key":  "recallmem/project/" + project,
+	})
+}
+
+// SaveMemory upserts the project memory file; engram keeps one row per project and topic key.
+func (e *Engram) SaveMemory(sessionID, project, content string) error {
+	return e.postJSON("/observations", map[string]any{
+		"session_id": sessionID,
+		"type":       MemoryType,
+		"title":      "Project memory: " + project,
+		"content":    content,
+		"project":    project,
+		"topic_key":  "recallmem/memory/" + project,
 	})
 }
 

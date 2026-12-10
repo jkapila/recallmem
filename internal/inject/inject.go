@@ -15,6 +15,7 @@ import (
 	"github.com/jkapila/recallmem/internal/agents"
 	"github.com/jkapila/recallmem/internal/brief"
 	"github.com/jkapila/recallmem/internal/config"
+	"github.com/jkapila/recallmem/internal/memory"
 	"github.com/jkapila/recallmem/internal/state"
 	"github.com/jkapila/recallmem/internal/store"
 	"github.com/jkapila/recallmem/internal/summarize"
@@ -141,7 +142,11 @@ func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMo
 			obs = append([]store.Observation{{Type: store.BriefType, Content: local}}, obs...)
 		}
 	}
-	out, dropped := renderInjectWith(obs, cfg, RepoNowLine(cwd))
+	mem, merr := memory.Current(project)
+	if merr != nil {
+		fmt.Fprintf(logw, "recallmem: inject: memory not read: %v\n", merr)
+	}
+	out, dropped := renderInjectMem(obs, cfg, RepoNowLine(cwd), project, mem)
 	out = withLine(out, warn)
 	return out, claudeNotice(obs, out, unsaved), dropped, nil
 }
@@ -244,17 +249,32 @@ func RenderInject(obs []store.Observation, cfg config.Config) (string, int) {
 // renderInjectWith is renderInject with the "Repo now" block (from repoNowLine) placed
 // after the project brief. An empty repo leaves the output as renderInject's.
 func renderInjectWith(obs []store.Observation, cfg config.Config, repo string) (string, int) {
+	return renderInjectMem(obs, cfg, repo, "", nil)
+}
+
+// renderInjectMem is renderInjectWith plus the saved memory items of the project: a Memory
+// block first (cut only by inject.memory_bytes) and a newer saved handoff in Last session.
+func renderInjectMem(obs []store.Observation, cfg config.Config, repo, project string, mem []memory.Item) (string, int) {
 	var head []string // each block ends with ""
+	head = append(head, memoryBlock(project, mem, cfg.Inject.MemoryBytes)...)
 	if b := brief.NewestBrief(obs); b != "" {
 		head = append(head, "## Project brief", cutBrief(demoteHeadings(brief.StripSeen(b)), cfg.Inject.BriefBytes), "")
 	}
 	if repo != "" {
 		head = append(head, strings.TrimSuffix(repo, "\n"), "")
 	}
-	if o, ok := latestSessionSummary(obs); ok {
-		handoff, goal, next := SummarySections(o.Content)
-		if handoff != "" || goal != "" || next != "" {
+	o, haveSummary := latestSessionSummary(obs)
+	var handoff, goal, next string
+	if haveSummary {
+		handoff, goal, next = SummarySections(o.Content)
+	}
+	saved := newerHandoff(mem, o, haveSummary)
+	if saved != nil || handoff != "" || goal != "" || next != "" {
+		{
 			head = append(head, "## Last session")
+			if saved != nil {
+				head = append(head, "### Handoff (saved by agent, "+saved.Since+")", saved.Value, "")
+			}
 			if handoff != "" {
 				head = append(head, "### Handoff", handoff, "")
 			}
@@ -273,7 +293,7 @@ func renderInjectWith(obs []store.Observation, cfg config.Config, repo string) (
 		}
 		// Summary titles are generic ("Session summary: <project>"); the newest one is shown above.
 		// The brief is shown above too.
-		if o.Type == store.SessionSummaryType || o.Type == store.BriefType || !brief.FreshEnough(o, cfg, state.Now()) {
+		if o.Type == store.SessionSummaryType || o.Type == store.BriefType || o.Type == store.MemoryType || !brief.FreshEnough(o, cfg, state.Now()) {
 			continue
 		}
 		recent = append(recent, MemoryLine(o))
@@ -379,18 +399,141 @@ func demoteHeadings(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// cutBrief fits a brief to n bytes for injection. It cuts at a bullet boundary and
-// ends with "(trimmed)" on its own line.
+// briefItem is one bullet (with its continuation lines) or one run of plain text.
+type briefItem struct {
+	text string
+	kept bool
+}
+
+type briefSection struct {
+	head  string // "### Name" line; "" for the text before the first heading
+	name  string // lower-case name
+	items []*briefItem
+}
+
+// briefRank orders the sections that are filled by budget; 0 means always kept whole.
+func briefRank(name string) int {
+	switch name {
+	case "", "overall goal", "goal", "decisions", "decision":
+		return 0
+	case "current state":
+		return 1
+	case "pitfalls":
+		return 2
+	case "open ideas":
+		return 3
+	}
+	return 4
+}
+
+func renderBrief(secs []*briefSection) string {
+	var out []string
+	for _, sec := range secs {
+		var lines []string
+		for _, it := range sec.items {
+			if it.kept {
+				lines = append(lines, it.text)
+			}
+		}
+		if len(lines) == 0 {
+			continue
+		}
+		if sec.head != "" {
+			lines = append([]string{sec.head}, lines...)
+		}
+		out = append(out, strings.Join(lines, "\n"))
+	}
+	return strings.Join(out, "\n\n")
+}
+
+// cutBrief fits a brief to n bytes for injection, section by section. Overall goal and
+// Decisions stay whole; the rest is filled with whole bullets (Current state, Pitfalls,
+// Open ideas, other sections; top bullets first). Dropped bullets are listed in a final
+// "(dropped: ...)" line. A brief within n comes back unchanged.
 func cutBrief(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	mark := "\n" + trimmedMark
-	t := textcut.TruncateBytes(s, max(n-len(mark), 0))
-	if i := strings.LastIndex(t, "\n"); i > 0 {
-		t = t[:i]
+	secs := []*briefSection{{}}
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		cur := secs[len(secs)-1]
+		switch {
+		case strings.HasPrefix(line, "### "):
+			secs = append(secs, &briefSection{head: line, name: strings.ToLower(strings.TrimSpace(line[4:]))})
+		case strings.TrimSpace(line) == "":
+		case strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") || len(cur.items) == 0:
+			cur.items = append(cur.items, &briefItem{text: line})
+		default:
+			cur.items[len(cur.items)-1].text += "\n" + line
+		}
 	}
-	return t + mark
+	if len(secs) == 1 { // no headings: nothing to prioritise, cut blindly
+		mark := "\n" + trimmedMark
+		t := textcut.TruncateBytes(s, max(n-len(mark), 0))
+		if i := strings.LastIndex(t, "\n"); i > 0 {
+			t = t[:i]
+		}
+		return t + mark
+	}
+	for _, sec := range secs {
+		if briefRank(sec.name) == 0 {
+			for _, it := range sec.items {
+				it.kept = true
+			}
+		}
+	}
+	const dropCap = 300
+	limit := n - dropCap - 1
+	for rank := 1; rank <= 4; rank++ {
+		for _, sec := range secs {
+			if briefRank(sec.name) != rank {
+				continue
+			}
+			for _, it := range sec.items {
+				it.kept = true
+				if len(renderBrief(secs)) > limit {
+					it.kept = false
+					break // keep a top-down prefix per section
+				}
+			}
+		}
+	}
+	var dropped []string
+	for _, sec := range secs {
+		for _, it := range sec.items {
+			if !it.kept {
+				w := strings.Fields(strings.TrimLeft(it.text, "-* "))
+				if len(w) > 5 {
+					w = w[:5]
+				}
+				name := strings.TrimSpace(strings.TrimPrefix(sec.head, "### "))
+				dropped = append(dropped, fmt.Sprintf("%s: %q", name, strings.Join(w, " ")+"…"))
+			}
+		}
+	}
+	out := renderBrief(secs)
+	if len(dropped) == 0 {
+		return out
+	}
+	const tail = "; full: recallmem brief)"
+	line := "(dropped: "
+	for i, d := range dropped {
+		more := fmt.Sprintf(", +%d more", len(dropped)-i)
+		sep := ", "
+		if i == 0 {
+			sep = ""
+		}
+		if len(line)+len(sep)+len(d)+len(more)+len(tail) > dropCap && i < len(dropped) {
+			if i == 0 {
+				line += fmt.Sprintf("+%d more", len(dropped))
+			} else {
+				line += more
+			}
+			break
+		}
+		line += sep + d
+	}
+	return out + "\n\n" + line + tail
 }
 
 // SummarySections returns the text of the "Handoff", "Goal" and "Next steps" headings
@@ -605,4 +748,66 @@ func cutRunesMarked(s string, n int) string {
 		return s
 	}
 	return CutRunes(s, n-len(trimmedMark)-1) + " " + trimmedMark
+}
+
+const memoryRule = `Save: end a reply with "remember: [fact|decision|user] key: value" when the user states one.`
+
+// memoryBlock is the "## Memory" block: user items, then project items, as file lines,
+// up to ceiling bytes of items. Keys that no longer fit are listed. No items, no block.
+func memoryBlock(project string, items []memory.Item, ceiling int) []string {
+	var user, rest []memory.Item
+	for _, it := range items {
+		switch it.Kind {
+		case "handoff": // shown in Last session when newer than the summary
+		case "user":
+			user = append(user, it)
+		default:
+			rest = append(rest, it)
+		}
+	}
+	items = append(user, rest...)
+	if len(items) == 0 {
+		return nil
+	}
+	out := []string{"## Memory", memoryRule}
+	size, i := 0, 0
+	for ; i < len(items); i++ {
+		line := memory.Format(items[i])
+		if size+len(line)+1 > ceiling {
+			break
+		}
+		out = append(out, line)
+		size += len(line) + 1
+	}
+	if i < len(items) {
+		var hidden []string
+		for _, it := range items[i:] {
+			k := it.Key
+			if k == "" {
+				k = cutText(it.Value, 20)
+			}
+			hidden = append(hidden, k)
+		}
+		path, _ := memory.File(project)
+		out = append(out, "(not shown: "+strings.Join(hidden, ", ")+"; see "+path+")")
+	}
+	return append(out, "")
+}
+
+// newerHandoff is the newest saved handoff item when no session summary exists or it
+// was saved on a later day than the latest summary ended.
+func newerHandoff(items []memory.Item, latest store.Observation, haveSummary bool) *memory.Item {
+	var best *memory.Item
+	for i := range items {
+		if items[i].Kind == "handoff" && items[i].Since != "" && (best == nil || items[i].Since >= best.Since) {
+			best = &items[i]
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	if at, ok := summaryEnded(latest); haveSummary && ok && best.Since <= at.UTC().Format("2006-01-02") {
+		return nil
+	}
+	return best
 }

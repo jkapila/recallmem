@@ -95,3 +95,6 @@ Order to follow: use it daily, add canary and off switch, pause agentmemory for 
 
 ## Lesson for phase 4 (code map / AST graph), from the user
 Agents do not use a capability unless they are told about it at the start: graphify and code-review-graph were installed for mltreelib, but agents rarely used them, and the mltreelib .codegraph index was deleted on 2026-12-04 for that reason (graphify-out was kept). So the code map must be announced in inject: one or two lines saying it exists and the exact command to call (for example `recallmem map where <symbol>`), plus the few files touched recently. A tool nobody mentions at session start is a tool nobody uses.
+
+## Slice B6/B7: rules block and skill (2026-12-10)
+`recallmem instructions install|uninstall|status --agent X` (internal/hooks/instructions.go), run by `init` unless `--no-instructions`, reported by `doctor`. SKILL.md has a trigger description and a "Save memory" section. Tests: internal/hooks/instructions_test.go, internal/cli/instructions_test.go.

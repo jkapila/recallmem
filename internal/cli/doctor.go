@@ -83,6 +83,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	checkPrivacy(r, cfg, project, perr == nil)
 	checkHooks(r)
+	checkInstructions(r)
 	checkSweep(r, *cwd)
 	checkCatchUp(r)
 	checkFirstRun(r)
@@ -243,6 +244,19 @@ func checkHooks(r *doctorReport) {
 		} else {
 			r.line("!", fmt.Sprintf("hooks %s: not installed for %s in %s", agent, strings.Join(missing, ", "), path))
 		}
+	}
+}
+
+// checkInstructions reports, per agent, the global rules block and the skill copies (read only).
+// Missing or foreign ones are warnings, never failures.
+func checkInstructions(r *doctorReport) {
+	for _, agent := range agents.AgentNames {
+		text, ok := hooks.InstructionsSummary(agent)
+		sym := "!"
+		if ok {
+			sym = "✓"
+		}
+		r.line(sym, "instructions "+agent+": "+text)
 	}
 }
 

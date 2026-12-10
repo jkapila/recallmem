@@ -25,7 +25,7 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 // cmdInit sets RecallMem up in one step: the config (created only when missing),
-// the hooks for each agent, a doctor run without the LLM, and optionally a brief
+// the hooks, rules block and skill for each agent, a doctor run without the LLM, and optionally a brief
 // seeded for the current folder. --dry-run prints what each step would do.
 func cmdInit(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
@@ -34,6 +34,7 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 	flags.Var(&names, "agent", "install the hooks for this agent: claude, codex or antigravity (repeat the flag for each)")
 	seed := flags.Int("seed", 0, "build the brief for this folder's project from the last N session summaries")
 	dry := flags.Bool("dry-run", false, "print what each step would do and write nothing")
+	noInstr := flags.Bool("no-instructions", false, "skip the global rules block and the recallmem skill")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -91,6 +92,20 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 		}
 		if code := hooks.CmdHooks(hargs, stdout, stderr); code != 0 {
 			return code
+		}
+	}
+
+	// 2b. The rules block and skill, through `instructions install`: same backups and idempotence.
+	if !*noInstr {
+		for _, a := range names {
+			iargs := []string{"install", "--agent", a}
+			if *dry {
+				iargs = append(iargs, "--dry-run")
+			}
+			fmt.Fprintf(stdout, "instructions %s:\n", a)
+			if code := hooks.CmdInstructions(iargs, stdout, stderr); code != 0 {
+				return code
+			}
 		}
 	}
 

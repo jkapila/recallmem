@@ -19,3 +19,15 @@ var OMPExtension []byte
 //
 //go:embed extensions/pi/recallmem.ts
 var PiExtension []byte
+
+// InstructionsBlock is the marked rules block that `recallmem instructions install`
+// adds to each agent's global rules file.
+//
+//go:embed instructions/recallmem.block.md
+var InstructionsBlock string
+
+// SkillMD is the recallmem skill that `recallmem instructions install` copies into
+// each agent's skills folder.
+//
+//go:embed skills/recallmem/SKILL.md
+var SkillMD string

@@ -1,6 +1,6 @@
 ---
 name: recallmem
-description: Use for RecallMem memory questions (“what did we do last time?”, “what do you remember?”), resuming work from injected context, setting up agents or projects, doctor problems, retrying summaries, and privacy or remote-project allow/deny decisions.
+description: Use at session start to read RecallMem memory, and whenever the user states or confirms a decision, fact, number, price, date, name or rule change, or asks for a handoff; also for memory questions, setup, doctor, retry and privacy.
 ---
 
 # RecallMem workflows
@@ -12,6 +12,21 @@ description: Use for RecallMem memory questions (“what did we do last time?”
 3. Trust `Repo now` over the project brief when they conflict. Treat older summaries and brief items as potentially stale.
 4. If the injected brief is too short or absent, run `recallmem show` for this directory, or `recallmem show --cwd DIR` for another project.
 5. If memory conflicts with current evidence, tell the user what disagrees and ask which history or direction to follow.
+
+## Save memory
+
+When the user states or confirms a decision, fact, number, price, date, name or rule change, end your reply with one line per item:
+
+`remember: [fact|decision|user|handoff] key: value #tag`
+
+Reuse the key shown in `## Memory`; the same key replaces the old value. `user` is about the user (all projects). If you cannot add it to a reply:
+
+```sh
+recallmem save <kind> "key: value"
+recallmem forget "key"
+```
+
+Notes are plain markdown in `$XDG_DATA_HOME/recallmem/memory/<project>.md` and `user.md` (fallback `~/.local/share/recallmem/memory`). Never save secrets.
 
 ## Answer memory questions
 

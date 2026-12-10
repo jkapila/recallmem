@@ -94,6 +94,15 @@ type noteFunc func(rule, before, after string)
 
 // RedactNoted is redact, and calls note (when not nil) for each match before it is masked.
 func RedactNoted(text string, note noteFunc) (out string, hits []string) {
+	return redact(text, note, false)
+}
+
+// RedactSecrets is Redact without the email and phone rules, for local files that hold the user's own details.
+func RedactSecrets(text string) (out string, hits []string) {
+	return redact(text, nil, true)
+}
+
+func redact(text string, note noteFunc, keepPII bool) (out string, hits []string) {
 	report := func(rule string, start, end int) {
 		hits = append(hits, rule)
 		if note != nil {
@@ -113,6 +122,9 @@ func RedactNoted(text string, note noteFunc) (out string, hits []string) {
 		text = strings.ReplaceAll(text, e.value, "[REDACTED:"+e.name+"]")
 	}
 	for _, r := range patternRules {
+		if keepPII && (r.name == "email" || r.name == "phone") {
+			continue
+		}
 		for _, m := range r.re.FindAllStringIndex(text, -1) {
 			report(r.name, m[0], m[1])
 		}
