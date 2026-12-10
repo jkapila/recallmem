@@ -27,6 +27,7 @@ func TestRedactNotedContext(t *testing.T) {
 // checkOutput runs redact-check and returns its stdout; it fails the test on a non-zero exit.
 func checkOutput(t *testing.T, args ...string) string {
 	t.Helper()
+	t.Setenv("RECALLMEM_INNER", "") // an inherited guard value would make Run exit 0 with no output
 	var out, errOut bytes.Buffer
 	if code := Run(append([]string{"redact-check"}, args...), strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("redact-check = %d, stderr=%s", code, errOut.String())

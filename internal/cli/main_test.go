@@ -28,6 +28,7 @@ func TestRecursionGuard(t *testing.T) {
 }
 
 func TestUsageErrors(t *testing.T) {
+	t.Setenv("RECALLMEM_INNER", "") // an inherited guard value would make Run exit 0
 	var out, errOut bytes.Buffer
 	if code := Run([]string{"bogus"}, strings.NewReader(""), &out, &errOut); code != 2 {
 		t.Fatalf("unknown command = %d, want 2", code)
