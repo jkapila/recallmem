@@ -447,6 +447,7 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 		return err
 	}
 	turns, private := transcripts.HidePrivate(turns)
+	saveMarkers(eng, st.Project, h.CWD, h.SessionID, turns, transcriptInfo.ModTime(), logw)
 	if len(turns) == 0 {
 		// Nothing to say, so the offset moves on. This is not a failure.
 		return updateSession(dir, h.SessionID, func(s *SessionState) {

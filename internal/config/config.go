@@ -59,6 +59,7 @@ type CheckpointConfig struct {
 type InjectConfig struct {
 	MaxBytes     int // total cap for inject
 	BriefBytes   int // cap for the project brief
+	MemoryBytes  int // ceiling for the Memory block; it is never cut by max_bytes
 	RecentTitles int // observation titles under Recent memory
 }
 
@@ -135,7 +136,7 @@ func DefaultConfig() Config {
 		StarterHistory:       5,
 		StarterMaxInputBytes: 131072,
 		Checkpoint:           CheckpointConfig{EveryTools: 40, EveryMinutes: 20, MinNewTokens: 1500, Enabled: true},
-		Inject:               InjectConfig{MaxBytes: 6000, BriefBytes: 1500, RecentTitles: 15},
+		Inject:               InjectConfig{MaxBytes: 6000, BriefBytes: 1500, MemoryBytes: 2500, RecentTitles: 15},
 		Fade:                 FadeConfig{RecentMaxAgeDays: 30, BriefFadeDays: 45, BriefKeep: []string{"Overall goal", "Decisions"}},
 	}
 }
@@ -152,6 +153,7 @@ func positiveInts(cfg *Config) map[string]*int {
 		"checkpoint.min_new_tokens":   &cfg.Checkpoint.MinNewTokens,
 		"inject.max_bytes":            &cfg.Inject.MaxBytes,
 		"inject.brief_bytes":          &cfg.Inject.BriefBytes,
+		"inject.memory_bytes":         &cfg.Inject.MemoryBytes,
 		"inject.recent_titles":        &cfg.Inject.RecentTitles,
 		"fade.recent_max_age_days":    &cfg.Fade.RecentMaxAgeDays,
 		"fade.brief_fade_days":        &cfg.Fade.BriefFadeDays,

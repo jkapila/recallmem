@@ -19,6 +19,7 @@ import (
 
 	"github.com/jkapila/recallmem/internal/config"
 	"github.com/jkapila/recallmem/internal/llm"
+	"github.com/jkapila/recallmem/internal/memory"
 	"github.com/jkapila/recallmem/internal/redact"
 	"github.com/jkapila/recallmem/internal/state"
 	"github.com/jkapila/recallmem/internal/store"
@@ -260,6 +261,18 @@ func UpdateBrief(ctx context.Context, cfg config.Config, eng store.Store, projec
 		input += "NOTE: this session ended before the current brief was last updated. Add facts that are missing, never revert or override newer facts in the brief.\n"
 	}
 	input += summary
+	// Project items only: user.md is personal and never goes into the project brief.
+	if mem, merr := memory.Current(project); merr == nil {
+		var b strings.Builder
+		for _, it := range mem {
+			if it.Kind != "user" {
+				b.WriteString(memory.Format(it) + "\n")
+			}
+		}
+		if b.Len() > 0 {
+			input += "\n\nCURRENT MEMORY (authoritative; do not repeat; drop brief bullets that contradict it):\n" + b.String()
+		}
+	}
 	_, err = writeBrief(ctx, cfg, eng, project, cwd, input, logw)
 	return err
 }

@@ -136,6 +136,7 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 		return err
 	}
 	turns, private := transcripts.HidePrivate(turns)
+	saveMarkers(eng, st.Project, h.CWD, h.SessionID, turns, transcriptInfo.ModTime(), logw)
 	if n := estimateTokens(turns); len(turns) == 0 || n < MinSummaryTokens {
 		fmt.Fprintf(logw, "recallmem: session %s: skipped, too short (%d tokens)\n", h.SessionID, n)
 		return state.MarkDone(statePath, h.SessionID) // nothing worth a summary; do not retry
