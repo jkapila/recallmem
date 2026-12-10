@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jkapila/recallmem"
+	"github.com/jkapila/recallmem/internal/hooks"
 )
 
 func runInstructions(t *testing.T, args ...string) (string, string, int) {
@@ -118,8 +119,27 @@ func TestInstructionsLeavesForeignSkills(t *testing.T) {
 	if fi, err := os.Lstat(filepath.Join(home, ".claude", "skills", "recallmem")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Error("symlink replaced")
 	}
-	if out, _, _ := runInstructions(t, "status", "--agent", "claude"); !strings.Contains(out, "foreign") {
+	if out, _, _ := runInstructions(t, "status", "--agent", "claude"); !strings.Contains(out, "installed (skills CLI)") {
 		t.Errorf("status: %s", out)
+	}
+	if got := hooks.SkillStatus(filepath.Join(home, ".claude", "skills")); got != hooks.SkillViaCLI {
+		t.Errorf("SkillStatus = %q", got)
+	}
+}
+
+func TestInstructionsForeignOtherNameStaysForeign(t *testing.T) {
+	_, home := initEnv(t)
+	const body = "---\nname: other\n---\nmine\n"
+	foreign := filepath.Join(home, ".claude", "skills", "recallmem", "SKILL.md")
+	writeTestFile(t, foreign, body)
+	if got := hooks.SkillStatus(filepath.Join(home, ".claude", "skills")); got != "foreign" {
+		t.Errorf("SkillStatus = %q", got)
+	}
+	if _, _, code := runInstructions(t, "install", "--agent", "claude"); code != 0 {
+		t.Errorf("install exit %d", code)
+	}
+	if string(readFile(t, foreign)) != body {
+		t.Error("foreign skill overwritten")
 	}
 }
 

@@ -44,6 +44,8 @@ Do not use engram or memory tools to save session summaries. RecallMem writes th
 
 Run setup from the project directory and use only the agent the user requests. Supported setup names: `claude`, `codex`, `antigravity`, `omp`, `pi`.
 
+This skill is installed with `npx -y skills add jkapila/recallmem -g -s recallmem`. The rules block that tells agents to use it comes from `recallmem instructions install --agent NAME`, which `init` runs too.
+
 ```sh
 recallmem init --agent codex
 recallmem doctor

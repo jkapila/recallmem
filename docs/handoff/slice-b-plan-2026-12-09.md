@@ -16,6 +16,7 @@ Inputs: Plan subagent (repo read), Antigravity research on basic-memory (markdow
 - B4 inject: `## Memory` block first (never cut; ceiling inject.memory_bytes=2500 lists hidden keys), agent handoff first in Last session if newer, one save-rule line; UpdateBrief gets CURRENT MEMORY (project items only) (S).
 - B5 cutBrief by priority: Goal + Decisions whole; then Current state, Pitfalls, Open ideas; `(dropped: ...)` list (S).
 - B6 `recallmem instructions install|uninstall|status --agent X`, run by init: marked block `<!-- recallmem:begin v1 --> ... <!-- recallmem:end -->` in ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md (keep engram + agentmemory blocks byte-for-byte); refuses malformed markers; backup; CRLF kept. Copies skills/recallmem/SKILL.md into ~/.claude/skills, ~/.agents/skills (or ~/.codex/skills), ~/.gemini/antigravity/skills, ~/.omp/agent/skills, ~/.pi/agent/skills; never overwrites a foreign skill (M).
+  - Decision (2026-12-10): skill copies for Claude, Codex and omp/pi move to the skills.sh CLI; the installer still copies the skill wherever no skills-CLI install exists (always for Antigravity, which the CLI has no target for).
 - B7 docs: SKILL.md trigger description (task-observer pattern), SPEC, STATUS, REVERT.
 
 Rules block (instructions/recallmem.block.md):

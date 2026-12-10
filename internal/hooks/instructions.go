@@ -249,6 +249,32 @@ func BlockStatus(path string) string {
 	return "missing"
 }
 
+// SkillViaCLI is the status of a recallmem skill that another tool (the skills CLI) installed.
+const SkillViaCLI = "installed (skills CLI)"
+
+// namedRecallmem follows links and reports whether the file's frontmatter says name: recallmem.
+func namedRecallmem(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	text := strings.ReplaceAll(string(b), "\r\n", "\n")
+	rest, ok := strings.CutPrefix(text, "---\n")
+	if !ok {
+		return false
+	}
+	front, _, ok := strings.Cut(rest, "\n---")
+	if !ok {
+		return false
+	}
+	for _, l := range strings.Split(front, "\n") {
+		if v, ok := strings.CutPrefix(l, "name:"); ok {
+			return strings.Trim(strings.TrimSpace(v), `"'`) == "recallmem"
+		}
+	}
+	return false
+}
+
 // SkillStatus is "installed", "outdated", "foreign" or "missing" for one skills folder.
 func SkillStatus(dir string) string {
 	want, _ := skillContent()
@@ -257,6 +283,9 @@ func SkillStatus(dir string) string {
 	case err != nil:
 		return "unreadable"
 	case state == skillForeign:
+		if namedRecallmem(filepath.Join(dir, "recallmem", "SKILL.md")) {
+			return SkillViaCLI
+		}
 		return "foreign"
 	case state == skillAbsent:
 		return "missing"
@@ -281,8 +310,12 @@ func InstructionsSummary(agent string) (string, bool) {
 	}
 	for _, d := range t.Skills {
 		st := SkillStatus(d)
-		ok = ok && st == "installed"
-		parts = append(parts, fmt.Sprintf("skill %s in %s", st, d))
+		ok = ok && (st == "installed" || st == SkillViaCLI)
+		part := fmt.Sprintf("skill %s in %s", st, d)
+		if st == "missing" {
+			part += " (hint: npx skills add <repo> -g -s recallmem)"
+		}
+		parts = append(parts, part)
 	}
 	if len(parts) == 0 {
 		return "no rules file or skills folder", false
