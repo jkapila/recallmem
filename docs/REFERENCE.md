@@ -266,7 +266,7 @@ Over the cap, recent titles are dropped first. Summary and brief titles are neve
 A section that is cut ends with `(trimmed)` at the cut, so the agent can see that something is missing.
 
 If engram is down, inject prints nothing and exits 0. A project with no memory gets the [first-session block](#first-session-in-a-new-project) instead.
-Every inject also writes exactly what it printed to `~/.local/state/recallmem/last-inject-<agent>.md`.
+Every inject also writes what it printed to `~/.local/state/recallmem/last-inject-<agent>-<project>.md`, and to `last-inject-<agent>.md` with a first line `<!-- recallmem project: <project> -->`. `status` reads the per-project file, so it shows only this folder's inject (or `none here (last <time> in <project>)`).
 
 To see what a session would get, run `recallmem show [--cwd DIR]` (default: the current directory). It
 prints the same text as inject, does not write the last-inject file, and exits 1 with a message if engram is down.
@@ -381,7 +381,7 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
 | `recallmem brief [--cwd DIR] [--seed [--count N]]` | Prints the project brief (with its seen markers). `--seed` builds and saves a brief from the last `brief.seed_count` (default 20) session summaries, or N with `--count` (one LLM call). |
 | `recallmem doctor [--cwd DIR] [--no-llm]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. One line per check; exits 1 if a check fails. `--no-llm` skips the LLM request. |
-| `recallmem instructions install\|uninstall\|status --agent claude\|codex\|antigravity\|omp\|pi [--dry-run]` | Adds, replaces or removes the marked block `<!-- recallmem:begin v1 ... recallmem:end -->` in the global rules file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`; omp and pi have none). Does not install the skill: that is `npx skills add jkapila/recallmem -g -s recallmem -a <claude-code|codex|antigravity|pi>` (omp: copy the SKILL.md by hand). `status` and `doctor` show the skill as "installed (skills CLI)" (lock file `~/.agents/.skill-lock.json` or a SKILL.md named recallmem in the agent's skills folder), "installed (old RecallMem copy...)" or "missing (...)"; `uninstall` also removes old managed copies. Refuses malformed markers, backs up to `<file>.recallmem.bak`, keeps CRLF, never touches a foreign skill. `init` runs it unless `--no-instructions`; `doctor` reports it. |
+| `recallmem instructions install\|uninstall\|status --agent claude\|codex\|antigravity\|omp\|pi [--dry-run]` | Adds, replaces or removes the marked block `<!-- recallmem:begin v1 ... recallmem:end -->` in the global rules file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`; omp and pi have none). Does not install the skill: that is `npx skills add jkapila/recallmem -g -s recallmem -a <claude-code|codex|antigravity|pi>` (omp: copy the SKILL.md by hand). `status` and `doctor` show the skill as "installed (skills CLI)" (a SKILL.md named recallmem, a file or link, in that agent's own skills folder; the lock file alone is not enough), "installed (old RecallMem copy...)" or "missing (...)"; `uninstall` also removes old managed copies. Refuses malformed markers, backs up to `<file>.recallmem.bak`, keeps CRLF, never touches a foreign skill. `init` runs it unless `--no-instructions`; `doctor` reports it. |
 | `recallmem hooks install\|uninstall\|status --agent claude\|codex [--dry-run]` | Adds, removes or shows RecallMem's `SessionStart`, `Stop` and `SessionEnd` hook entries in `~/.claude/settings.json` or `~/.codex/hooks.json`. See [Register the hooks](#register-the-hooks). |
 | `recallmem mcp` | Stdio MCP server (JSON-RPC, one message per line) with tools `rm_save {kind, key?, value, tags?, cwd?}`, `rm_forget {key, cwd?}` and `rm_status {cwd?}`: the same as `recallmem save`, `forget` and `status`, for the project of the server's working directory (or `cwd`). Register it by hand: Claude Code `claude mcp add -s user recallmem -- recallmem mcp`; Codex, in `~/.codex/config.toml`: `[mcp_servers.recallmem]` with `command = "recallmem"` and `args = ["mcp"]`. Nothing edits those configs for you. |
 | `recallmem redact-check [--cwd DIR] [--file PATH]` | Runs redaction over the brief seed input for the project (or over a file) and prints the rule counts and, for each match, 20 characters of context with the match shown as `<rule>`. Never prints a value. For finding false positives. |
@@ -398,7 +398,7 @@ starts, so that session's own hooks do not recurse.
 ```text
  ~/.config/recallmem/config.toml          settings, remote_projects
  ~/.local/state/recallmem/
-   last-inject-<agent>.md                 exactly what the agent was given
+   last-inject-<agent>[-<project>].md     what the agent was given (the global file has a project comment line)
    summarize.log                          every summary, skip and error
    sessions/<id>.json                     per-session offsets, failures (retry)
    projects.json                          first-session asks, allow/deny

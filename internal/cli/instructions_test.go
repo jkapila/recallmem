@@ -162,10 +162,24 @@ func TestInstructionsStatusFromLockFileAndHints(t *testing.T) {
 		t.Errorf("omp status: %s", out)
 	}
 	writeTestFile(t, filepath.Join(home, ".agents", ".skill-lock.json"), `{"version":3,"skills":{"recallmem":{"source":"x"}}}`)
-	for _, a := range []string{"claude", "codex", "antigravity", "pi"} {
-		if out, _, _ := runInstructions(t, "status", "--agent", a); !strings.Contains(out, "skill: installed (skills CLI)") {
-			t.Errorf("%s status with lock file: %s", a, out)
+	for _, a := range []string{"claude", "codex", "antigravity", "pi"} { // a lock entry alone proves nothing for this agent
+		if out, _, _ := runInstructions(t, "status", "--agent", a); !strings.Contains(out, "skill: missing (npx skills add") {
+			t.Errorf("%s status with lock file only: %s", a, out)
 		}
+	}
+	canon := filepath.Join(home, ".agents", "skills", "recallmem")
+	writeTestFile(t, filepath.Join(canon, "SKILL.md"), "---\nname: recallmem\n---\nbody\n")
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(canon, filepath.Join(home, ".claude", "skills", "recallmem")); err != nil {
+		t.Skip("no symlinks:", err)
+	}
+	if out, _, _ := runInstructions(t, "status", "--agent", "claude"); !strings.Contains(out, "skill: installed (skills CLI)") {
+		t.Errorf("claude symlinked skill: %s", out)
+	}
+	if out, _, _ := runInstructions(t, "status", "--agent", "pi"); !strings.Contains(out, "skill: missing") {
+		t.Errorf("pi must not borrow claude's skill: %s", out)
 	}
 }
 

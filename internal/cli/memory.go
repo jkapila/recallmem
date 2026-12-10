@@ -151,7 +151,7 @@ func cmdMemory(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	outcome, err := memory.ApplyEdit(path, origHash, cleanedText, items, redacted)
+	outcome, err := memory.ApplyEdit(path, origHash, string(origBytes), cleanedText, items, redacted)
 	if err != nil {
 		fmt.Fprintf(stderr, "recallmem: memory: %v\n", err)
 		return 1
@@ -210,7 +210,10 @@ func printMergeOutcome(path string, outcome memory.EditOutcome, stdout io.Writer
 	for _, ig := range outcome.MergeRes.Ignored {
 		fmt.Fprintf(stdout, "  ignored: %s\n", ig)
 	}
-	if len(outcome.MergeRes.Added) == 0 && len(outcome.MergeRes.Replaced) == 0 && len(outcome.MergeRes.Ignored) == 0 {
+	for _, k := range outcome.Deleted {
+		fmt.Fprintf(stdout, "  deleted: %s (kept deleted)\n", k)
+	}
+	if len(outcome.Deleted) == 0 && len(outcome.MergeRes.Added) == 0 && len(outcome.MergeRes.Replaced) == 0 && len(outcome.MergeRes.Ignored) == 0 {
 		fmt.Fprintln(stdout, "  (no new changes)")
 	}
 	if len(outcome.Redacted) > 0 {

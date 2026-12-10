@@ -1,16 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/jkapila/recallmem/internal/agents"
 	"github.com/jkapila/recallmem/internal/brief"
-	"github.com/jkapila/recallmem/internal/config"
 	"github.com/jkapila/recallmem/internal/inject"
 	"github.com/jkapila/recallmem/internal/state"
 	"github.com/jkapila/recallmem/internal/store"
@@ -31,8 +30,9 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	eng := store.NewEngram(3 * time.Second)
 	project, source, err := eng.ProjectInfo(*cwd)
+	injProject := project
 	if err == nil && source == store.SourceLocal { // engram unreachable: status reports it as down
-		_, err = eng.ProjectFor(*cwd)
+		err = errors.New("engram unreachable")
 		project = ""
 	}
 	if err != nil {
@@ -64,12 +64,15 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "not saved:     all projects: %d waiting for consent, %d failed\n", tw, tf)
 	}
 	for _, a := range agents.AgentNames {
-		p, err := config.UserDir("XDG_STATE_HOME", filepath.Join(".local", "state"), "recallmem", "last-inject-"+a+".md")
-		if err != nil {
-			continue
-		}
-		if fi, err := os.Stat(p); err == nil {
-			fmt.Fprintf(stdout, "last inject:   %s %s\n", a, fi.ModTime().Format(time.DateTime))
+		at, other, unknown, ok := inject.LastInject(a, injProject)
+		switch {
+		case !ok:
+		case other != "":
+			fmt.Fprintf(stdout, "last inject:   %s none here (last %s in %s)\n", a, at.Format(time.DateTime), other)
+		case unknown:
+			fmt.Fprintf(stdout, "last inject:   %s %s (project unknown)\n", a, at.Format(time.DateTime))
+		default:
+			fmt.Fprintf(stdout, "last inject:   %s %s\n", a, at.Format(time.DateTime))
 		}
 	}
 	if c, err := summarize.LoadCatchUp(summarize.CatchUpPath(sp)); err == nil && c.Last != "" {

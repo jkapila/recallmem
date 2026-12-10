@@ -49,6 +49,7 @@ func memoryProject(cwd string) (string, string, *store.Engram, error) {
 }
 
 func syncWarn(eng *store.Engram, project, cwd string, stderr io.Writer) {
+	// shortcut: a racing older sync can briefly leave engram stale; the next save corrects it
 	if err := memory.Sync(eng, project, cwd); err != nil {
 		fmt.Fprintf(stderr, "recallmem: warning: engram sync failed (the local memory file is saved): %v\n", err)
 	}

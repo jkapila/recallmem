@@ -17,6 +17,7 @@ type EditOutcome struct {
 	Merged   bool
 	MergeRes Result
 	Redacted []string
+	Deleted  []string // keys the editor removed, kept removed in a merge
 }
 
 // NewProjectDoc returns the standard header and empty sections for a project memory file.
@@ -82,8 +83,9 @@ func ValidateDoc(text string) (cleanedText string, items []Item, redacted []stri
 
 // ApplyEdit writes validated cleanedText to path under the memory lock if path still
 // has origHash on disk. If path changed on disk meanwhile, it re-merges items into
-// the current file with Merge instead of overwriting.
-func ApplyEdit(path string, origHash [32]byte, cleanedText string, items []Item, redacted []string) (EditOutcome, error) {
+// the current file with Merge instead of overwriting, and retires the items the editor
+// deleted (present in origText, absent from items) so the merge does not bring them back.
+func ApplyEdit(path string, origHash [32]byte, origText, cleanedText string, items []Item, redacted []string) (EditOutcome, error) {
 	var out EditOutcome
 	out.Redacted = redacted
 	unlock, err := lock(path)
@@ -107,6 +109,20 @@ func ApplyEdit(path string, origHash [32]byte, cleanedText string, items []Item,
 	}
 	today := now().Format("2006-01-02")
 	merged, res := Merge(string(diskBytes), items, today)
+	kept := map[string]bool{}
+	for _, it := range items {
+		kept[class(it.Kind)+"|"+NormKey(it.Key)] = true
+	}
+	for _, l := range strings.Split(origText, "\n") {
+		it, ok := ParseItem(l)
+		if !ok || it.Key == "" || it.Kind == "handoff" || kept[class(it.Kind)+"|"+NormKey(it.Key)] {
+			continue
+		}
+		if m, _, found := retire(merged, it.Key, today); found {
+			merged = m
+			out.Deleted = append(out.Deleted, it.Key)
+		}
+	}
 	out.Merged = true
 	out.MergeRes = res
 	if merged == string(diskBytes) {

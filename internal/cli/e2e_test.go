@@ -324,7 +324,7 @@ func TestInjectEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(saved) != demoInject {
+	if strings.TrimPrefix(string(saved), "<!-- recallmem project: demo -->\n") != demoInject {
 		t.Fatalf("last-inject file = %q, want the plain context text", saved)
 	}
 	if strings.Contains(errOut.String(), "tokens (") {
@@ -483,7 +483,7 @@ func TestShowPrintsWithoutWritingLastInject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(saved) != demoInject {
+	if strings.TrimPrefix(string(saved), "<!-- recallmem project: demo -->\n") != demoInject {
 		t.Fatalf("show overwrote last-inject file: %q", saved)
 	}
 }

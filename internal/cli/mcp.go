@@ -31,6 +31,11 @@ func mcpTools(stderr io.Writer) mcp.Tools {
 			if strings.ContainsAny(key+value, "\r\n") {
 				return "", errors.New("bad item (key and value must be on one line)")
 			}
+			for _, tg := range tags {
+				if strings.ContainsAny(tg, "<\r\n") {
+					return "", errors.New("bad tag (no '<' or line breaks)")
+				}
+			}
 			it := memory.Item{Kind: kind, Key: key, Value: value, Tags: tags}
 			project, cwd, eng, err := memoryProject(cwd)
 			if err != nil {
@@ -63,9 +68,13 @@ func mcpTools(stderr io.Writer) mcp.Tools {
 			if cwd == "" {
 				cwd, _ = os.Getwd()
 			}
-			var b bytes.Buffer
-			cmdStatus([]string{"--cwd", cwd}, &b, io.Discard)
-			return strings.TrimRight(b.String(), "\n"), nil
+			var b, e bytes.Buffer
+			code := cmdStatus([]string{"--cwd", cwd}, &b, &e)
+			out := strings.TrimRight(b.String()+e.String(), "\n")
+			if code != 0 {
+				return "", fmt.Errorf("status failed (exit %d): %s", code, out)
+			}
+			return out, nil
 		},
 	}
 }

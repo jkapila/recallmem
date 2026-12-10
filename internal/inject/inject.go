@@ -53,11 +53,11 @@ func CmdInject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cfg, mode := injectConfig(stderr, "recallmem inject")
-	out, notice, _, err := buildInject(store.NewEngram(3*time.Second), h.CWD, cfg, mode, stderr)
+	out, notice, _, project, err := buildInject(store.NewEngram(3*time.Second), h.CWD, cfg, mode, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem inject:", err)
 	}
-	if err := writeLastInject(*agent, out); err != nil {
+	if err := writeLastInject(*agent, project, out); err != nil {
 		fmt.Fprintln(stderr, "recallmem inject: last-inject file:", err)
 	}
 	switch *agent {
@@ -98,7 +98,7 @@ func CmdShow(args []string, stdout, stderr io.Writer) int {
 		*cwd = wd
 	}
 	cfg := LoadConfigOrDefault(stderr, "recallmem show")
-	out, _, dropped, err := buildInject(store.NewEngram(3*time.Second), *cwd, cfg, firstRunPreview, stderr)
+	out, _, dropped, _, err := buildInject(store.NewEngram(3*time.Second), *cwd, cfg, firstRunPreview, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem show:", err)
 		return 1
@@ -120,18 +120,19 @@ func CmdShow(args []string, stdout, stderr io.Writer) int {
 // text. It also returns Claude's one-line notice for that text and how many recent
 // titles were cut to fit the budget. A project with no observations and no local
 // brief is new: it gets the first-session block.
-func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMode, logw io.Writer) (string, string, int, error) {
+func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMode, logw io.Writer) (string, string, int, string, error) {
 	project, source, err := eng.ProjectInfo(cwd)
 	if err != nil {
-		return "", "", 0, err
+		return "", "", 0, project, err
 	}
 	warn, unsaved := UnsavedLine(project)
 	var obs []store.Observation
 	offline := source == store.SourceLocal
+	localBrief := false
 	if offline {
 		obs = localLastSession(project)
 	} else if obs, err = eng.RecentObservations(project, store.RecentFetchLimit); err != nil {
-		return "", "", 0, err
+		return "", "", 0, project, err
 	}
 	// Engram may have lost the brief (it reads only its newest rows); the local copy fills in.
 	if brief.NewestBrief(obs) == "" {
@@ -139,9 +140,10 @@ func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMo
 		if !offline && len(obs) == 0 && local == "" && lerr == nil && mode != firstRunOff {
 			text, err := firstRunText(project, cwd, cfg, mode, logw)
 			text = withLine(text, warn)
-			return text, claudeNotice(nil, text, unsaved), 0, err
+			return text, claudeNotice(nil, text, unsaved), 0, project, err
 		}
 		if local != "" {
+			localBrief = true
 			obs = append([]store.Observation{{Type: store.BriefType, Content: local}}, obs...)
 		}
 	}
@@ -152,13 +154,13 @@ func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMo
 	out, dropped := renderInjectMem(obs, cfg, RepoNowLine(cwd), project, mem)
 	if offline && out != "" {
 		line := OfflineLine
-		if len(obs) == 0 && len(mem) == 0 {
+		if len(obs) == 0 && len(mem) == 0 && !localBrief {
 			line = OfflineNoCopiesLine
 		}
 		out = line + "\n\n" + out
 	}
 	out = withLine(out, warn)
-	return out, claudeNotice(obs, out, unsaved), dropped, nil
+	return out, claudeNotice(obs, out, unsaved), dropped, project, nil
 }
 
 // withLine adds line as a last block of text. An empty line leaves text as it is.
@@ -695,8 +697,12 @@ func MemoryLine(o store.Observation) string {
 	return line
 }
 
-// writeLastInject records the session-start text, so a human can check it.
-func writeLastInject(agent, text string) error {
+// projectMark is the first line of the global last-inject file; status reads it back.
+const projectMark = "<!-- recallmem project: "
+
+// writeLastInject records the session-start text, so a human can check it. The global file
+// starts with a project comment line; last-inject-<agent>-<project>.md holds the plain text.
+func writeLastInject(agent, project, text string) error {
 	path, err := config.UserDir("XDG_STATE_HOME", filepath.Join(".local", "state"), "recallmem", "last-inject-"+agent+".md")
 	if err != nil {
 		return err
@@ -704,7 +710,47 @@ func writeLastInject(agent, text string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(text), 0o600)
+	global := text
+	if project != "" {
+		global = projectMark + strings.ReplaceAll(project, "\n", " ") + " -->\n" + text
+		per := filepath.Join(filepath.Dir(path), "last-inject-"+agent+"-"+memory.FileName(project))
+		if err := config.WriteFileAtomic(per, []byte(text), 0o600); err != nil {
+			return err
+		}
+	}
+	return config.WriteFileAtomic(path, []byte(global), 0o600)
+}
+
+// LastInject describes the newest inject of agent for project: when, and for which project
+// when that is not project. It returns ok false when the agent never injected.
+func LastInject(agent, project string) (at time.Time, other string, unknown, ok bool) {
+	path, err := config.UserDir("XDG_STATE_HOME", filepath.Join(".local", "state"), "recallmem", "last-inject-"+agent+".md")
+	if err != nil {
+		return
+	}
+	if project != "" {
+		if fi, err := os.Stat(filepath.Join(filepath.Dir(path), "last-inject-"+agent+"-"+memory.FileName(project))); err == nil {
+			return fi.ModTime(), "", false, true
+		}
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	at, ok = fi.ModTime(), true
+	if project == "" {
+		return
+	}
+	b, _ := os.ReadFile(path)
+	first, _, _ := strings.Cut(string(b), "\n")
+	if p, found := strings.CutPrefix(first, projectMark); found && strings.HasSuffix(p, " -->") {
+		if p = strings.TrimSuffix(p, " -->"); p != project {
+			other = p
+		}
+	} else {
+		unknown = true
+	}
+	return
 }
 
 // injectJSON wraps the session-start text in Antigravity's SessionStart reply:

@@ -337,8 +337,8 @@ func Dir() (string, error) {
 	return config.UserDir("XDG_DATA_HOME", filepath.Join(".local", "share"), "recallmem", "memory")
 }
 
-// fileName makes a project name safe as a file name on every platform.
-func fileName(project string) string {
+// FileName makes a project name safe as a file name on every platform; inject also names per-project state files with it.
+func FileName(project string) string {
 	return strings.NewReplacer("/", "_", `\`, "_", ":", "_", "*", "_", "?", "_", `"`, "_", "<", "_", ">", "_", "|", "_").Replace(project) + ".md"
 }
 
@@ -352,8 +352,8 @@ func File(project string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "projects", fileName(project))
-	if old := filepath.Join(dir, fileName(project)); project != "user" && !fileExists(path) && fileExists(old) {
+	path := filepath.Join(dir, "projects", FileName(project))
+	if old := filepath.Join(dir, FileName(project)); project != "user" && !fileExists(path) && fileExists(old) {
 		if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
 			os.Rename(old, path) // best effort; on failure the project starts a fresh file
 		}

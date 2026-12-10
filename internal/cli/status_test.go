@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -101,5 +102,45 @@ func TestInjectAndShowWarnAboutUnsavedSessions(t *testing.T) {
 	}
 	if !strings.Contains(strings.SplitN(reply.SystemMessage, "\n", 2)[0], "· not saved: 1") {
 		t.Fatalf("systemMessage = %q, want a not-saved count in the header", reply.SystemMessage)
+	}
+}
+
+func TestStatusLastInjectIsPerProject(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.recent = demoRows()
+	isolateEnv(t, srv.URL, srv.URL)
+	run := func(args ...string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := Run(args, strings.NewReader(`{"session_id":"s-now","cwd":"/work/demo"}`), &out, &errOut); code != 0 {
+			t.Fatalf("%v = %d %s", args, code, errOut.String())
+		}
+		return out.String()
+	}
+	run("inject", "--agent", "codex") // project demo
+	st := run("status", "--cwd", "/work/demo")
+	if !strings.Contains(st, "last inject:   codex 20") || strings.Contains(st, "none here") || strings.Contains(st, "unknown") {
+		t.Fatalf("same project:\n%s", st)
+	}
+	g := lastInjectFile(t, "codex")
+	b, _ := os.ReadFile(g)
+	if !strings.HasPrefix(string(b), "<!-- recallmem project: demo -->\n") {
+		t.Fatalf("global file:\n%s", b)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(g), "last-inject-codex-demo.md")); err != nil {
+		t.Fatal(err)
+	}
+	// another folder's inject overwrote the global file: demo still has its own file
+	os.WriteFile(g, []byte("<!-- recallmem project: other -->\nx"), 0o600)
+	if st := run("status", "--cwd", "/work/demo"); !strings.Contains(st, "last inject:   codex 20") || strings.Contains(st, "none here") {
+		t.Fatalf("per-project file ignored:\n%s", st)
+	}
+	os.Remove(filepath.Join(filepath.Dir(g), "last-inject-codex-demo.md"))
+	if st := run("status", "--cwd", "/work/demo"); !strings.Contains(st, "codex none here (last 20") || !strings.Contains(st, " in other)") {
+		t.Fatalf("other project:\n%s", st)
+	}
+	os.WriteFile(g, []byte("old text"), 0o600)
+	if st := run("status", "--cwd", "/work/demo"); !strings.Contains(st, "(project unknown)") {
+		t.Fatalf("old file:\n%s", st)
 	}
 }

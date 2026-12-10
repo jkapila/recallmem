@@ -404,7 +404,12 @@ func checkRuns(r *doctorReport) {
 		r.line("✓", fmt.Sprintf("done: %d sessions in %s", len(st), sp))
 	}
 
-	files, _ := filepath.Glob(filepath.Join(filepath.Dir(logPath), "last-inject-*.md"))
+	var files []string // the global file per agent; per-project files are not listed
+	for _, a := range agents.AgentNames {
+		if f := filepath.Join(filepath.Dir(logPath), "last-inject-"+a+".md"); statOK(f) {
+			files = append(files, f)
+		}
+	}
 	if len(files) == 0 {
 		r.line("!", "last inject: none yet")
 		return
@@ -439,3 +444,5 @@ func checkFirstRun(r *doctorReport) {
 		}
 	}
 }
+
+func statOK(p string) bool { _, err := os.Stat(p); return err == nil }

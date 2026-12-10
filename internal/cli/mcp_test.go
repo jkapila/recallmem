@@ -87,3 +87,21 @@ func TestMCPStatusEngramDown(t *testing.T) {
 		t.Fatalf("status: %q %v", txt, bad)
 	}
 }
+
+func TestMCPRejectsBadTags(t *testing.T) {
+	saveEnv(t)
+	cwd := t.TempDir()
+	rs := mcpRun(t,
+		callMsg(1, "rm_save", fmt.Sprintf(`{"kind":"fact","key":"k","value":"v","tags":["a<private>"],"cwd":%q}`, cwd)),
+		callMsg(2, "rm_save", fmt.Sprintf(`{"kind":"fact","key":"k","value":"v","tags":["a\nb"],"cwd":%q}`, cwd)),
+		callMsg(3, "rm_status", fmt.Sprintf(`{"cwd":%q}`, cwd)),
+	)
+	for _, r := range rs[:2] {
+		if txt, bad := toolText(r); !bad || !strings.Contains(txt, "bad tag") {
+			t.Fatalf("tag: %q %v", txt, bad)
+		}
+	}
+	if txt, bad := toolText(rs[2]); bad || txt == "" { // cmdStatus never exits non-zero today; the error path is plumbing only
+		t.Fatalf("status: %q %v", txt, bad)
+	}
+}

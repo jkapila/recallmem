@@ -1,7 +1,6 @@
 package hooks
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -270,41 +269,20 @@ func skillHint(t instructionsTarget) string {
 	return "missing (npx skills add jkapila/recallmem -g -s recallmem -a " + t.CLIID + ")"
 }
 
-// lockHasSkill reports whether the skills CLI's lock file lists recallmem.
-func lockHasSkill() bool {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	b, err := os.ReadFile(filepath.Join(home, ".agents", ".skill-lock.json"))
-	if err != nil {
-		return false
-	}
-	var lock struct {
-		Skills map[string]json.RawMessage `json:"skills"`
-	}
-	if json.Unmarshal(b, &lock) != nil {
-		return false
-	}
-	_, ok := lock.Skills["recallmem"]
-	return ok
-}
-
 // SkillStatus is the skill state for one agent: "installed (skills CLI)", the old-copy
 // status, a "missing (...)" line with the install command, or UnreadableStatus.
 func SkillStatus(t instructionsTarget) string {
-	if t.CLIID != "" && lockHasSkill() {
-		return SkillViaCLI
-	}
 	status := ""
 	for _, d := range t.Skills {
 		state, path, err := skillState(d)
 		switch {
 		case err != nil:
-			status = UnreadableStatus
+			if status == "" {
+				status = UnreadableStatus
+			}
 		case state == skillForeign && namedRecallmem(path):
 			return SkillViaCLI
-		case state == skillOurs && status == "":
+		case state == skillOurs && (status == "" || status == UnreadableStatus):
 			status = SkillOldCopy
 		}
 	}

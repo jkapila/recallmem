@@ -12,31 +12,31 @@ import (
 	"github.com/jkapila/recallmem/internal/summarize"
 )
 
-const usage = `usage:
-  recallmem summarize --agent claude|codex|antigravity   (hook: SessionEnd; reads hook JSON on stdin)
-  recallmem inject    --agent claude|codex|antigravity   (hook: SessionStart; prints context to stdout)
-  recallmem show      [--cwd DIR]            (prints what inject would print, for humans)
-  recallmem init [--agent claude|codex|antigravity ...] [--seed N] [--no-instructions] [--dry-run]  (config if missing, hooks, rules block and skill, doctor, optional seed)
-  recallmem checkpoint --agent claude|codex|antigravity  (hook: Stop; starts a rolling summary when a threshold is reached)
-  recallmem summarize-run ...                 (internal: run detached by summarize or checkpoint)
-  recallmem status    [--cwd DIR]            (project, last summary age, brief size, unsaved sessions, last inject, catch-up)
-  recallmem doctor    [--cwd DIR] [--no-llm]  (checks config, engram, key, LLM, privacy, hooks)
-  recallmem brief     [--cwd DIR] [--seed]    (prints the project brief; --seed builds one from past summaries)
-  recallmem redact-check [--cwd DIR] [--file PATH]  (shows what redaction would mask, never the values)
-  recallmem retry [--project P] [--dry-run] [--clear [--waiting]]  (runs again failed sessions; --clear drops them for good)
-  recallmem sweep --agent antigravity --cwd DIR  (internal: summarizes finished Antigravity conversations; started by inject)
-  recallmem catchup [--session ID]        (internal: summarizes sessions that ended without their end event; started by inject)
-  recallmem starter [--cwd DIR] [--yes]   (builds a first brief for this folder from its docs; asks before sending to a remote endpoint)
-  recallmem starter-run --project P --cwd DIR   (internal: builds a first brief from the repo docs; started by inject)
-  recallmem allow P [--dry-run]           (lists project P in privacy.remote_projects, so its summaries may go to a remote endpoint)
-  recallmem deny P [--dry-run]            (records that P is refused; RecallMem does not ask again; the config is unchanged)
-  recallmem version | --version           (prints the version)
-  recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]  (registers the SessionStart/SessionEnd hooks)
-  recallmem save fact|decision|user|handoff "key: value" [#tag ...] [--cwd DIR]  (saves a memory item; the same key replaces the old value)
-  recallmem forget "key" [--cwd DIR]      (retires a memory item; it stays in the file as history)
-  recallmem memory [--cwd DIR] [--user] [--edit]  (prints or edits the project memory file, or user.md with --user)
-  recallmem mcp                           (stdio MCP server with rm_save, rm_forget, rm_status)
-  recallmem instructions install|uninstall|status --agent claude|codex|antigravity|omp|pi [--dry-run]  (global rules block and recallmem skill)
+const usage = `RecallMem: project memory for coding agents, summarized from your sessions.
+
+Daily
+  status       project, last summary, unsaved sessions
+  show         print what an agent gets at session start
+  save         save a fact, decision, user or handoff item
+  forget       retire a memory item (kept as history)
+  memory       print or edit the memory file (--edit, --user)
+Setup
+  init         config, hooks, rules block, doctor
+  doctor       check config, engram, LLM, privacy, hooks
+  instructions rules block and skill per agent
+  hooks        install or remove agent hooks
+  allow, deny  let a project use a remote LLM, or refuse it
+Repair
+  retry        run failed sessions again
+  catchup      summarize sessions that never got an end event
+  brief        print or seed the project brief
+  starter      build a first brief from the repo docs
+  redact-check show what redaction would mask
+Called by agents (not by hand)
+  inject, summarize, checkpoint, sweep, summarize-run, starter-run, mcp
+  version      print the version
+
+recallmem <command> -h for details.
 `
 
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -49,6 +49,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
 	case "version", "--version":
 		return cmdVersion(stdout)
 	case "summarize":
