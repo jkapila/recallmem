@@ -71,7 +71,7 @@ func TestMaxTokensSentPerCall(t *testing.T) {
 func TestInputCeilingTrimsTranscript(t *testing.T) {
 	fake, srv := newFakeServers(t, validSummary)
 	isolateEnv(t, srv.URL, srv.URL)
-	appendConfig(t, "[llm]\nmax_input_tokens = 400\n")
+	appendConfig(t, "[llm]\nmax_input_tokens = 500\n")
 	long := strings.Repeat("alpha beta gamma ", 400)
 	logText := runSummarize(t, "s-1", claudeTranscript(t, "OLDEST-MARK "+long, "NEWEST-MARK kept"))
 
@@ -82,8 +82,8 @@ func TestInputCeilingTrimsTranscript(t *testing.T) {
 	for _, m := range msgs {
 		size += utf8.RuneCountInString(m.Content)
 	}
-	if size > 400*4 {
-		t.Errorf("request is %d characters, ceiling is %d", size, 400*4)
+	if size > 500*4 {
+		t.Errorf("request is %d characters, ceiling is %d", size, 500*4)
 	}
 	if strings.Contains(fake.llmBody, "OLDEST-MARK") || !strings.Contains(fake.llmBody, "NEWEST-MARK kept") {
 		t.Errorf("trimming must keep the newest turn and drop the oldest")

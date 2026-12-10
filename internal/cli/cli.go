@@ -34,6 +34,8 @@ const usage = `usage:
   recallmem hooks install|uninstall|status --agent claude|codex|antigravity [--dry-run]  (registers the SessionStart/SessionEnd hooks)
   recallmem save fact|decision|user|handoff "key: value" [#tag ...] [--cwd DIR]  (saves a memory item; the same key replaces the old value)
   recallmem forget "key" [--cwd DIR]      (retires a memory item; it stays in the file as history)
+  recallmem memory [--cwd DIR] [--user] [--edit]  (prints or edits the project memory file, or user.md with --user)
+  recallmem mcp                           (stdio MCP server with rm_save, rm_forget, rm_status)
   recallmem instructions install|uninstall|status --agent claude|codex|antigravity|omp|pi [--dry-run]  (global rules block and recallmem skill)
 `
 
@@ -89,6 +91,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdSave(args[1:], stdout, stderr)
 	case "forget":
 		return cmdForget(args[1:], stdout, stderr)
+	case "memory":
+		return cmdMemory(args[1:], stdout, stderr)
+	case "mcp":
+		return cmdMCP(stdin, stdout, stderr)
 	case "instructions":
 		return hooks.CmdInstructions(args[1:], stdout, stderr)
 	}

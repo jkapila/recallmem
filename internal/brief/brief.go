@@ -33,8 +33,8 @@ summary resolved must be dropped or moved to Decisions, never listed as pending.
 Keep what is still true. Drop stale items. Record each decision with the reason for it.
 The input may tag items: [decision] items go under Decisions, [gotcha] items go under Pitfalls,
 and open [discovery] items and ideas go under Open ideas. Drop the tags in the brief.
-Every bullet ends with a marker (seen YYYY-MM-DD). Keep the marker on each bullet you keep. For a bullet the new input
-mentions again, set its marker to {TODAY}. A new bullet gets the marker (seen {TODAY}).
+Every bullet ends with a marker (seen YYYY-MM-DD). Copy the existing marker unchanged on every bullet you keep, even when the new input mentions it again.
+Only a new bullet gets the marker (seen {TODAY}).
 Use exactly these markdown headings, in this order, and nothing else: ## Overall goal, ## Current state, ## Decisions, ## Open ideas, ## Pitfalls.
 No title line, no word or byte counts.
 
@@ -237,7 +237,8 @@ func writeBrief(ctx context.Context, cfg config.Config, eng store.Store, project
 	if err != nil {
 		return "", err
 	}
-	brief, err := CleanBrief(ApplyFade(reply, cfg, state.Now()), cfg)
+	old, _ := currentBrief(eng, project) // best effort: without it every bullet is new
+	brief, err := CleanBrief(ApplyFade(keepSeen(old, reply, state.Now()), cfg, state.Now()), cfg)
 	if err != nil {
 		return "", err
 	}
@@ -245,6 +246,42 @@ func writeBrief(ctx context.Context, cfg config.Config, eng store.Store, project
 		return "", err
 	}
 	return brief, nil
+}
+
+// bulletKey normalizes a bullet for matching old against new: no seen marker,
+// lowercase, collapsed spaces, no trailing punctuation.
+func bulletKey(line string) string {
+	line = seenRe.ReplaceAllString(line, "")
+	return strings.TrimRight(strings.Join(strings.Fields(strings.ToLower(line)), " "), ".,;:!")
+}
+
+// keepSeen restores first-seen dates: a bullet of next whose normalized text is in old
+// takes the old date when that is earlier; a bullet without a marker gets today.
+func keepSeen(old, next string, today time.Time) string {
+	first := map[string]string{}
+	for _, l := range strings.Split(old, "\n") {
+		if m := seenRe.FindStringSubmatch(l); isBullet(l) && m != nil {
+			k := bulletKey(l)
+			if d, ok := first[k]; !ok || m[1] < d {
+				first[k] = m[1]
+			}
+		}
+	}
+	lines := strings.Split(next, "\n")
+	for i, l := range lines {
+		if !isBullet(l) {
+			continue
+		}
+		date := today.Format("2006-01-02")
+		if m := seenRe.FindStringSubmatch(l); m != nil {
+			date = m[1]
+		}
+		if d, ok := first[bulletKey(l)]; ok && d < date {
+			date = d
+		}
+		lines[i] = seenRe.ReplaceAllString(l, "") + " (seen " + date + ")"
+	}
+	return strings.Join(lines, "\n")
 }
 
 // UpdateBrief merges a new session summary into the project brief. It is called

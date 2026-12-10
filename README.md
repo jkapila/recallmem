@@ -46,6 +46,15 @@ recallmem instructions install --agent claude            # rules block (also: co
 - `recallmem starter` creates a brief from project docs and recent history. It merges an existing brief and explains that before asking for confirmation. `[starter] max_input_bytes` caps its input; the history used is named in the saved line and logged to `summarize.log`.
 - `recallmem retry --dry-run` lists failed summaries; `recallmem retry` retries them. `recallmem retry --clear` removes failed sessions from the queue; `--waiting` includes sessions waiting for privacy approval.
 - For a remote endpoint, `recallmem allow PROJECT` permits that project's redacted transcripts to be sent. `recallmem deny PROJECT` records a refusal. An agent must ask you before running `allow`.
+- To save memory through MCP instead of the shell, register the server yourself. Claude Code: `claude mcp add -s user recallmem -- recallmem mcp`. Codex, in `~/.codex/config.toml`:
+
+  ```toml
+  [mcp_servers.recallmem]
+  command = "recallmem"
+  args = ["mcp"]
+  ```
+
+  It offers `rm_save`, `rm_forget` and `rm_status`, the same as `recallmem save`, `forget` and `status`.
 - Wrap sensitive text in `<private>…</private>` in a session. RecallMem removes it before summarizing; an unclosed tag hides the rest of that turn.
 
 ## Privacy

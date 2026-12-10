@@ -26,7 +26,7 @@ import (
 )
 
 const SummaryPrompt = `You write a short handoff note about a coding-agent session for the next agent that works on the same project.
-Use exactly these markdown headings, in this order, and nothing else: ## Goal, ## Investigated, ## Learned, ## Accomplished, ## Next steps, ## Handoff, ## Relevant files.
+Use exactly these markdown headings, in this order, and nothing else: ## Goal, ## Investigated, ## Learned, ## Accomplished, ## Next steps, ## Handoff, ## Relevant files, and optionally ## Facts.
 No title line, no word or byte counts.
 
 Sections:
@@ -53,6 +53,9 @@ In both Handoff lines, name exact workspace-relative file paths (e.g. gtm/scrape
 
 ## Relevant files
 Bullet list of file paths mentioned in the session.
+
+## Facts (optional)
+One line per durable fact or decision the user stated or confirmed in this transcript (numbers, prices, dates, names, rules): "- [fact|decision] key: value". Reuse a key from KNOWN KEYS when it is the same fact. Leave the section out if there are none. Never facts about the assistant, never secrets.
 
 Tag a notable item by putting one of these at the start of its bullet: [decision], [gotcha], [bugfix] or [discovery].
 Use a tag only when the item fits it, and only for items that matter later. Write "None" for a section with nothing to say.
@@ -150,10 +153,11 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 	if err != nil {
 		return err
 	}
-	summary, err := mergeSummary(ctx, cfg, h.SessionID, prev, turns, logw)
+	summary, err := mergeSummary(ctx, cfg, project, h.SessionID, prev, turns, logw)
 	if err != nil {
 		return err
 	}
+	summary = saveFacts(eng, project, h.CWD, h.SessionID, summary, transcriptInfo.ModTime(), logw)
 	summary = withEnded(summary, transcriptInfo.ModTime())
 	if err := eng.SaveSummary(h.SessionID, project, h.CWD, summary); err != nil {
 		return err
@@ -198,13 +202,14 @@ func prepareTurns(cfg config.Config, project, sessionID string, turns []transcri
 // mergeSummary writes the session summary for turns. With no previous summary it is
 // a fresh summary of the transcript. With one, the model gets the previous summary and
 // only the new turns, and returns the full updated summary in the same sections.
-func mergeSummary(ctx context.Context, cfg config.Config, sessionID, prev string, turns []transcripts.Turn, logw io.Writer) (string, error) {
+func mergeSummary(ctx context.Context, cfg config.Config, project, sessionID, prev string, turns []transcripts.Turn, logw io.Writer) (string, error) {
 	system := SummaryPrompt
 	if prev != "" {
 		system += mergePrompt
 	}
 	// The transcript budget has to leave room for the prompt and the previous summary inside llm.max_input_tokens.
-	overhead := len(system) / 4
+	keys := knownKeys(project)
+	overhead := (len(system) + len(keys)) / 4
 	if prev != "" {
 		overhead += len(prev) / 4
 	}
@@ -216,6 +221,9 @@ func mergeSummary(ctx context.Context, cfg config.Config, sessionID, prev string
 	user := transcripts.RenderTurns(turns)
 	if prev != "" {
 		user = "CURRENT SUMMARY:\n" + prev + "\n\nNEW TRANSCRIPT:\n" + user
+	}
+	if keys != "" {
+		user += "\n\nKNOWN KEYS: " + keys
 	}
 	return llm.SectionReply(ctx, cfg, llm.SummarySet, system, user, cfg.MaxOutputTokens, logw)
 }

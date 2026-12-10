@@ -96,6 +96,16 @@ func cmdSave(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "recallmem: save: %v\n", err)
 		return 1
 	}
+	line := saveLine(res, it)
+	fmt.Fprintln(stdout, line)
+	if len(res.Added)+len(res.Replaced) > 0 && it.Kind != "user" {
+		syncWarn(eng, project, cwd, stderr)
+	}
+	return 0
+}
+
+// saveLine is the one-line answer to a save, shared with the MCP server.
+func saveLine(res memory.Result, it memory.Item) string {
 	var line string
 	switch {
 	case len(res.Replaced) > 0:
@@ -115,11 +125,7 @@ func cmdSave(args []string, stdout, stderr io.Writer) int {
 	if len(res.Redacted) > 0 {
 		line += " [redacted: " + redact.HitSummary(res.Redacted) + "]"
 	}
-	fmt.Fprintln(stdout, line)
-	if len(res.Added)+len(res.Replaced) > 0 && it.Kind != "user" {
-		syncWarn(eng, project, cwd, stderr)
-	}
-	return 0
+	return line
 }
 
 func noSince(it memory.Item) memory.Item { it.Since = ""; return it }

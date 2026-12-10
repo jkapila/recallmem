@@ -469,10 +469,11 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 	if err != nil {
 		return err
 	}
-	summary, err := mergeSummary(ctx, cfg, h.SessionID, st.Summary, turns, logw)
+	summary, err := mergeSummary(ctx, cfg, project, h.SessionID, st.Summary, turns, logw)
 	if err != nil {
 		return err
 	}
+	summary = saveFacts(eng, project, h.CWD, h.SessionID, summary, transcriptInfo.ModTime(), logw)
 	summary = withEnded(summary, transcriptInfo.ModTime())
 	if err := eng.SaveSummary(h.SessionID, project, h.CWD, summary); err != nil {
 		return err
