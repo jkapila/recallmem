@@ -25,9 +25,3 @@ var PiExtension []byte
 //
 //go:embed instructions/recallmem.block.md
 var InstructionsBlock string
-
-// SkillMD is the recallmem skill that `recallmem instructions install` copies into
-// each agent's skills folder.
-//
-//go:embed skills/recallmem/SKILL.md
-var SkillMD string

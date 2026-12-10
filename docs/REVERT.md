@@ -37,6 +37,6 @@ Local, git-excluded `.cargo/config.toml` in /mnt/d/Programs/mltreelib points car
 ## 7. Rules block and skills (recallmem instructions)
 ```sh
 npx skills remove recallmem -g                           # the skill (skills.sh CLI)
-recallmem instructions uninstall --agent claude          # rules block, and the Antigravity skill copy; also: codex, antigravity, omp, pi
+recallmem instructions uninstall --agent claude          # rules block, and any skill copy an older RecallMem wrote; also: codex, antigravity, omp, pi
 ```
-The uninstall deletes only lines between `recallmem:begin` and `recallmem:end` (plus one blank line) and only a `recallmem/SKILL.md` that has the managed marker. Backup of the rules file before each change: `<file>.recallmem.bak`.
+The uninstall deletes only lines between `recallmem:begin` and `recallmem:end` (plus one blank line) and only a `recallmem/SKILL.md` that carries the managed marker (older versions copied it; foreign files and symlinks stay). Backup of the rules file before each change: `<file>.recallmem.bak`.

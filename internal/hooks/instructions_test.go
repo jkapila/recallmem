@@ -90,10 +90,6 @@ func TestEmbeddedBlockShape(t *testing.T) {
 	if n := len(lines) - 2; n > 12 {
 		t.Errorf("block has %d lines between the markers, want at most 12", n)
 	}
-	s, err := skillContent()
-	if err != nil || !strings.Contains(s, "---\n"+skillMarker+"\n") {
-		t.Errorf("skill marker not after the frontmatter: %v", err)
-	}
 }
 
 func TestEditBlockRefusesTextOnMarkerLine(t *testing.T) {

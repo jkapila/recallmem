@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,5 +111,26 @@ func TestLocalProjectResolution(t *testing.T) {
 	}
 	if p, src, err := e.ProjectInfo(plain); err != nil || p != "myfolder" || src != store.SourceLocal {
 		t.Fatalf("folder name = %q %q %v", p, src, err)
+	}
+}
+
+func TestShowOfflineWithoutLocalCopies(t *testing.T) {
+	isolateEnv(t, closedURL(t), closedURL(t))
+	cwd := filepath.Join(t.TempDir(), "Empty")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A real repo, so the "Repo now" block gives the output something to put the line on.
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if b, err := exec.Command("git", append([]string{"-C", cwd}, args...)...).CombinedOutput(); err != nil {
+			t.Skipf("git unavailable: %v %s", err, b)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"show", "--cwd", cwd}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("show = %d: %s", code, errOut.String())
+	}
+	if !strings.HasPrefix(out.String(), "(offline: engram unreachable; no local copies readable here)\n") {
+		t.Fatalf("output: %q", out.String())
 	}
 }

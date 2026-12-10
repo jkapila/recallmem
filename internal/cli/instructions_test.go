@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/jkapila/recallmem"
-	"github.com/jkapila/recallmem/internal/hooks"
 )
 
 func runInstructions(t *testing.T, args ...string) (string, string, int) {
@@ -53,9 +52,9 @@ func TestInstructionsInstallKeepsOtherBlocksAndUninstallRestores(t *testing.T) {
 	if b := readFile(t, gem+".recallmem.bak"); string(b) != geminiFixture {
 		t.Error("backup is not the original")
 	}
-	skill := filepath.Join(home, ".gemini", "antigravity", "skills", "recallmem", "SKILL.md")
-	if !strings.Contains(string(readFile(t, skill)), "<!-- managed by recallmem;") {
-		t.Fatal("skill lacks the managed marker")
+	skillDir := filepath.Join(home, ".gemini", "antigravity", "skills")
+	if _, err := os.Stat(skillDir); err == nil {
+		t.Fatal("install created a skills folder")
 	}
 	// Idempotent: no write, so the backup is not touched.
 	os.Remove(gem + ".recallmem.bak")
@@ -71,9 +70,6 @@ func TestInstructionsInstallKeepsOtherBlocksAndUninstallRestores(t *testing.T) {
 	if got := string(readFile(t, gem)); got != geminiFixture {
 		t.Errorf("uninstall did not restore the original:\n%q", got)
 	}
-	if _, err := os.Stat(filepath.Dir(skill)); err == nil {
-		t.Error("uninstall left the skill folder")
-	}
 }
 
 func TestInstructionsRefusesMalformedMarkers(t *testing.T) {
@@ -87,9 +83,6 @@ func TestInstructionsRefusesMalformedMarkers(t *testing.T) {
 	}
 	if string(readFile(t, md)) != bad {
 		t.Error("malformed file was changed")
-	}
-	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "recallmem")); err == nil {
-		t.Error("skill written although the rules file was refused")
 	}
 }
 
@@ -106,7 +99,7 @@ func TestInstructionsLeavesForeignSkills(t *testing.T) {
 	}
 	for _, a := range []string{"claude", "codex"} {
 		out, errOut, code := runInstructions(t, "install", "--agent", a)
-		if code != 0 || !strings.Contains(out, "left alone") {
+		if code != 0 {
 			t.Errorf("%s: exit %d, out %s%s", a, code, out, errOut)
 		}
 		if out, _, _ := runInstructions(t, "uninstall", "--agent", a); !strings.Contains(out, "left alone") {
@@ -122,31 +115,64 @@ func TestInstructionsLeavesForeignSkills(t *testing.T) {
 	if out, _, _ := runInstructions(t, "status", "--agent", "claude"); !strings.Contains(out, "installed (skills CLI)") {
 		t.Errorf("status: %s", out)
 	}
-	if got := hooks.SkillStatus(filepath.Join(home, ".claude", "skills")); got != hooks.SkillViaCLI {
-		t.Errorf("SkillStatus = %q", got)
-	}
 }
 
-func TestInstructionsForeignOtherNameStaysForeign(t *testing.T) {
+func TestInstructionsOtherNameIsNotOurSkill(t *testing.T) {
 	_, home := initEnv(t)
 	const body = "---\nname: other\n---\nmine\n"
 	foreign := filepath.Join(home, ".claude", "skills", "recallmem", "SKILL.md")
 	writeTestFile(t, foreign, body)
-	if got := hooks.SkillStatus(filepath.Join(home, ".claude", "skills")); got != "foreign" {
-		t.Errorf("SkillStatus = %q", got)
+	if out, _, _ := runInstructions(t, "status", "--agent", "claude"); !strings.Contains(out, "skill: missing (npx skills add jkapila/recallmem -g -s recallmem -a claude-code)") {
+		t.Errorf("status: %s", out)
 	}
-	if _, _, code := runInstructions(t, "install", "--agent", "claude"); code != 0 {
-		t.Errorf("install exit %d", code)
+	for _, a := range []string{"install", "uninstall"} {
+		if _, _, code := runInstructions(t, a, "--agent", "claude"); code != 0 {
+			t.Errorf("%s exit %d", a, code)
+		}
 	}
 	if string(readFile(t, foreign)) != body {
 		t.Error("foreign skill overwritten")
 	}
 }
 
+func TestInstructionsUninstallRemovesOldManagedCopy(t *testing.T) {
+	_, home := initEnv(t)
+	old := filepath.Join(home, ".claude", "skills", "recallmem", "SKILL.md")
+	writeTestFile(t, old, "---\nname: recallmem\n---\n<!-- managed by recallmem; recallmem instructions uninstall removes it -->\nbody\n")
+	if out, _, _ := runInstructions(t, "status", "--agent", "claude"); !strings.Contains(out, "old RecallMem copy") {
+		t.Errorf("status: %s", out)
+	}
+	if out, _, code := runInstructions(t, "uninstall", "--agent", "claude"); code != 0 || !strings.Contains(out, "removed skill") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Dir(old)); err == nil {
+		t.Error("old copy left behind")
+	}
+}
+
+func TestInstructionsStatusFromLockFileAndHints(t *testing.T) {
+	_, home := initEnv(t)
+	for a, id := range map[string]string{"claude": "claude-code", "codex": "codex", "antigravity": "antigravity", "pi": "pi"} {
+		out, _, _ := runInstructions(t, "status", "--agent", a)
+		if !strings.Contains(out, "-a "+id+")") {
+			t.Errorf("%s status lacks hint for %s: %s", a, id, out)
+		}
+	}
+	if out, _, _ := runInstructions(t, "status", "--agent", "omp"); !strings.Contains(out, "no skills CLI target") {
+		t.Errorf("omp status: %s", out)
+	}
+	writeTestFile(t, filepath.Join(home, ".agents", ".skill-lock.json"), `{"version":3,"skills":{"recallmem":{"source":"x"}}}`)
+	for _, a := range []string{"claude", "codex", "antigravity", "pi"} {
+		if out, _, _ := runInstructions(t, "status", "--agent", a); !strings.Contains(out, "skill: installed (skills CLI)") {
+			t.Errorf("%s status with lock file: %s", a, out)
+		}
+	}
+}
+
 func TestInstructionsDryRunWritesNothing(t *testing.T) {
 	_, home := initEnv(t)
 	out, _, code := runInstructions(t, "install", "--agent", "codex", "--dry-run")
-	if code != 0 || !strings.Contains(out, "would write") {
+	if code != 0 || !strings.Contains(out, "would write this block") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
 	for _, d := range []string{".codex", ".agents"} {
@@ -168,10 +194,10 @@ func TestInitInstallsInstructionsUnlessSkipped(t *testing.T) {
 	if !strings.Contains(string(readFile(t, filepath.Join(home, ".claude", "CLAUDE.md"))), "<!-- recallmem:begin v1") {
 		t.Fatalf("init did not write the block:\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "recallmem", "SKILL.md")); err != nil {
-		t.Error("init did not write the skill")
+	if _, err := os.Stat(filepath.Join(home, ".claude", "skills")); err == nil {
+		t.Error("init created a skills folder")
 	}
-	if !strings.Contains(out, "✓ instructions claude: block installed in") || !strings.Contains(out, "skill installed in") {
+	if !strings.Contains(out, "! instructions claude: block installed in") || !strings.Contains(out, "skill missing (npx skills add") {
 		t.Errorf("doctor line missing:\n%s", out)
 	}
 	if !strings.Contains(out, "! instructions codex: block missing") {

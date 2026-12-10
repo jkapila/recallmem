@@ -151,7 +151,11 @@ func buildInject(eng store.Store, cwd string, cfg config.Config, mode firstRunMo
 	}
 	out, dropped := renderInjectMem(obs, cfg, RepoNowLine(cwd), project, mem)
 	if offline && out != "" {
-		out = OfflineLine + "\n\n" + out
+		line := OfflineLine
+		if len(obs) == 0 && len(mem) == 0 {
+			line = OfflineNoCopiesLine
+		}
+		out = line + "\n\n" + out
 	}
 	out = withLine(out, warn)
 	return out, claudeNotice(obs, out, unsaved), dropped, nil
@@ -823,6 +827,10 @@ func newerHandoff(items []memory.Item, latest store.Observation, haveSummary boo
 
 // OfflineLine tops output built from local copies because engram could not be reached.
 const OfflineLine = "(offline: engram unreachable; local copies)"
+
+// OfflineNoCopiesLine is the offline line when no local copy could be read either; the
+// shell may be sandboxed.
+const OfflineNoCopiesLine = "(offline: engram unreachable; no local copies readable here)"
 
 // localLastSession is the newest local session state of project that has a summary, as a
 // session_summary observation. A state matches by its Project, or by its CWD resolving to project.

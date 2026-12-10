@@ -32,11 +32,11 @@ recallmem doctor
 
 Use `--agent claude` for Claude Code; repeat `--agent` to set up more than one supported agent. `init` creates the config only if absent, installs the requested hooks, and runs doctor without its LLM probe. See [Codex installation notes](docs/INSTALL-codex.md).
 
-The skill comes from the skills.sh CLI; the rules block comes from RecallMem. `init` writes the rules block unless `--no-instructions` is given.
+The skill is only installed by the skills.sh CLI (add `-a claude-code`, `codex`, `antigravity` or `pi` to pick agents; omp has no target, copy `skills/recallmem/SKILL.md` to `~/.omp/agent/skills/recallmem/`). The rules block comes from `recallmem instructions install --agent X`; `init` writes it unless `--no-instructions` is given.
 
 ```sh
 npx -y skills add jkapila/recallmem -g -s recallmem      # skill, from GitHub
-npx -y skills add /path/to/RecallMem -g -s recallmem     # skill, from a local checkout (re-run after skill changes)
+npx -y skills add /path/to/RecallMem -g -s recallmem     # skill, from a local checkout (re-run after the skill changes)
 recallmem instructions install --agent claude            # rules block (also: codex, antigravity)
 ```
 

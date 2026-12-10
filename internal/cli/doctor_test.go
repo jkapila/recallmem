@@ -247,7 +247,46 @@ func TestDoctorUnreadableHooksAndRules(t *testing.T) {
 	if !strings.HasPrefix(hooksClaudeLine, "! ") || !strings.Contains(hooksClaudeLine, "not installed") {
 		t.Errorf("missing hooks file should still report not installed: %q", hooksClaudeLine)
 	}
-	if !strings.HasPrefix(instrAgLine, "! ") || !strings.Contains(instrAgLine, "cannot check from here") || strings.Contains(instrAgLine, "missing") {
+	if !strings.HasPrefix(instrAgLine, "! ") || !strings.Contains(instrAgLine, "cannot check from here") || strings.Contains(instrAgLine, "block missing") {
 		t.Errorf("unexpected instructions antigravity line: %q", instrAgLine)
+	}
+}
+
+const sandboxLine = "this shell looks sandboxed (engram refused)"
+
+func TestDoctorSandboxedReportsUnverified(t *testing.T) {
+	_, srv := newFakeServers(t, "OK")
+	isolateEnv(t, srv.URL, closedURL(t))
+
+	_, out := runDoctor(t, "--cwd", "/work/demo", "--no-llm")
+	if !strings.Contains(out, "! "+sandboxLine) {
+		t.Fatalf("no sandbox line:\n%s", out)
+	}
+	i := strings.Index(out, "✗ engram")
+	if i < 0 || !strings.HasPrefix(out[i:], out[i:i+strings.Index(out[i:], "\n")+1]+"! "+sandboxLine) {
+		t.Errorf("sandbox line not right after the engram line:\n%s", out)
+	}
+	for _, want := range []string{"hooks claude: unverified (sandboxed?)", "instructions claude: block unverified (sandboxed?)", "skill unverified (sandboxed?) (npx skills add"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "not installed (cannot read") {
+		t.Errorf("sandboxed run still says not installed:\n%s", out)
+	}
+}
+
+func TestDoctorEngramUpMissingFilesStillNotInstalled(t *testing.T) {
+	_, srv := newFakeServers(t, "OK")
+	isolateEnv(t, srv.URL, srv.URL)
+
+	_, out := runDoctor(t, "--cwd", "/work/demo", "--no-llm")
+	if strings.Contains(out, sandboxLine) || strings.Contains(out, "unverified") {
+		t.Errorf("unexpected sandbox output:\n%s", out)
+	}
+	for _, want := range []string{"hooks claude: not installed (cannot read", "instructions claude: block missing", "skill missing (npx skills add"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
 	}
 }

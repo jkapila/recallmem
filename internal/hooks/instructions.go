@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,12 +14,12 @@ import (
 
 	"github.com/jkapila/recallmem"
 	"github.com/jkapila/recallmem/internal/agents"
-	"github.com/jkapila/recallmem/internal/config"
 )
 
 // RecallMem's rules block goes into each agent's global rules file between two marker
-// lines, and its skill is copied into each agent's skills folder. Everything outside the
-// markers, and any skill RecallMem did not write, is left alone.
+// lines. The skill is installed by the skills.sh CLI, not by RecallMem; uninstall only
+// removes copies that older versions wrote. Everything outside the markers, and any skill
+// RecallMem did not write, is left alone.
 
 const (
 	blockBegin  = "<!-- recallmem:begin"
@@ -28,11 +29,8 @@ const (
 	BlockSource = "instructions/recallmem.block.md"
 )
 
-// The embedded sources. A Windows checkout may embed CRLF, so both are normalized.
-var (
-	instructionsBlock = strings.ReplaceAll(recallmem.InstructionsBlock, "\r\n", "\n")
-	skillSource       = strings.ReplaceAll(recallmem.SkillMD, "\r\n", "\n")
-)
+// The embedded block. A Windows checkout may embed CRLF, so it is normalized.
+var instructionsBlock = strings.ReplaceAll(recallmem.InstructionsBlock, "\r\n", "\n")
 
 // blockLines finds the marker lines: a line that is exactly a marker once trimmed. A line that
 // starts like a marker but has more on it counts as bad; a marker mentioned mid-line is prose.
@@ -101,19 +99,14 @@ func EditBlock(orig, block string, add bool) (string, bool, error) {
 	return out, out != orig, nil
 }
 
-// instructionsTarget says where an agent reads global rules and skills.
+// instructionsTarget says where an agent reads global rules and where its skill may live.
 type instructionsTarget struct {
 	Rules  string   // the global rules file; empty for omp and pi
-	Skills []string // skills folders; the skill goes to <dir>/recallmem/SKILL.md
+	Skills []string // skills folders to look in: <dir>/recallmem/SKILL.md
+	CLIID  string   // the skills CLI's -a id; empty when it has none (omp)
 }
 
-func isDir(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
-}
-
-// InstructionsFor returns the global rules file and skills folders of an agent. Folders
-// that only some installs have are listed only when their parent already exists.
+// InstructionsFor returns the global rules file and known skills folders of an agent.
 func InstructionsFor(agent string) (instructionsTarget, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -122,39 +115,19 @@ func InstructionsFor(agent string) (instructionsTarget, error) {
 	var t instructionsTarget
 	switch agent {
 	case agents.AgentClaude:
-		t = instructionsTarget{Rules: filepath.Join(home, ".claude", "CLAUDE.md"), Skills: []string{filepath.Join(home, ".claude", "skills")}}
+		t = instructionsTarget{Rules: filepath.Join(home, ".claude", "CLAUDE.md"), Skills: []string{filepath.Join(home, ".claude", "skills")}, CLIID: "claude-code"}
 	case agents.AgentCodex:
-		t = instructionsTarget{Rules: filepath.Join(home, ".codex", "AGENTS.md"), Skills: []string{filepath.Join(home, ".agents", "skills")}}
-		if d := filepath.Join(home, ".codex", "skills"); isDir(d) {
-			t.Skills = append(t.Skills, d)
-		}
+		t = instructionsTarget{Rules: filepath.Join(home, ".codex", "AGENTS.md"), Skills: []string{filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".codex", "skills")}, CLIID: "codex"}
 	case agents.AgentAntigravity:
-		t.Rules = filepath.Join(home, ".gemini", "GEMINI.md")
-		if isDir(filepath.Join(home, ".gemini", "antigravity")) {
-			t.Skills = []string{filepath.Join(home, ".gemini", "antigravity", "skills")}
-		}
-	case agents.AgentOMP, agents.AgentPi:
-		dir := filepath.Join(home, "."+agent, "agent")
-		if isDir(dir) {
-			t.Skills = []string{filepath.Join(dir, "skills")}
-		}
+		t = instructionsTarget{Rules: filepath.Join(home, ".gemini", "GEMINI.md"), Skills: []string{filepath.Join(home, ".gemini", "antigravity", "skills"), filepath.Join(home, ".agents", "skills")}, CLIID: "antigravity"}
+	case agents.AgentOMP:
+		t.Skills = []string{filepath.Join(home, ".omp", "agent", "skills")}
+	case agents.AgentPi:
+		t = instructionsTarget{Skills: []string{filepath.Join(home, ".pi", "agent", "skills")}, CLIID: "pi"}
 	default:
 		return t, fmt.Errorf("unknown agent %q", agent)
 	}
 	return t, nil
-}
-
-// skillContent is the skill with the managed marker as the first line after the frontmatter.
-func skillContent() (string, error) {
-	if !strings.HasPrefix(skillSource, "---\n") {
-		return "", errors.New("embedded skill has no frontmatter")
-	}
-	end := strings.Index(skillSource[4:], "\n---\n")
-	if end < 0 {
-		return "", errors.New("embedded skill frontmatter is not closed")
-	}
-	cut := 4 + end + len("\n---\n")
-	return skillSource[:cut] + skillMarker + "\n" + skillSource[cut:], nil
 }
 
 // skill file states
@@ -166,37 +139,42 @@ const (
 
 // skillState reads <dir>/recallmem/SKILL.md without following links: a symlink at either
 // level, or a file without the managed marker, is someone else's.
-func skillState(dir string) (state int, path, data string, err error) {
+func skillState(dir string) (state int, path string, err error) {
 	sub := filepath.Join(dir, "recallmem")
 	path = filepath.Join(sub, "SKILL.md")
 	fi, err := os.Lstat(sub)
 	if errors.Is(err, fs.ErrNotExist) {
-		return skillAbsent, path, "", nil
+		return skillAbsent, path, nil
 	}
 	if err != nil {
-		return skillAbsent, path, "", err
+		return skillAbsent, path, err
 	}
 	if !fi.IsDir() {
-		return skillForeign, path, "", nil
+		return skillForeign, path, nil
 	}
 	fi, err = os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return skillAbsent, path, "", nil
+		return skillAbsent, path, nil
 	}
 	if err != nil {
-		return skillAbsent, path, "", err
+		return skillAbsent, path, err
 	}
 	if !fi.Mode().IsRegular() {
-		return skillForeign, path, "", nil
+		return skillForeign, path, nil
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return skillAbsent, path, "", err
+		return skillAbsent, path, err
 	}
 	if !strings.Contains(string(b), skillMarker) {
-		return skillForeign, path, "", nil
+		return skillForeign, path, nil
 	}
-	return skillOurs, path, string(b), nil
+	return skillOurs, path, nil
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 // resolveRules follows a symlinked rules file (dotfile repos), so the write replaces the
@@ -278,28 +256,67 @@ func namedRecallmem(path string) bool {
 	return false
 }
 
-// SkillStatus is "installed", "outdated", "foreign", "missing", or UnreadableStatus for one skills folder.
-func SkillStatus(dir string) string {
-	want, _ := skillContent()
-	state, _, data, err := skillState(dir)
-	switch {
-	case err != nil:
-		return UnreadableStatus
-	case state == skillForeign:
-		if namedRecallmem(filepath.Join(dir, "recallmem", "SKILL.md")) {
-			return SkillViaCLI
-		}
-		return "foreign"
-	case state == skillAbsent:
-		return "missing"
-	case data != want:
-		return "outdated"
+// SkillOldCopy is the status of a skill copy that an older RecallMem wrote.
+const SkillOldCopy = "installed (old RecallMem copy; run recallmem instructions uninstall to remove it, or leave it)"
+
+// Unverified replaces "missing" when the shell looks sandboxed and cannot see agent files.
+const Unverified = "unverified (sandboxed?)"
+
+// skillHint is the status of an agent with no skill found.
+func skillHint(t instructionsTarget) string {
+	if t.CLIID == "" {
+		return "missing (no skills CLI target; copy skills/recallmem/SKILL.md to ~/.omp/agent/skills/recallmem/)"
 	}
-	return "installed"
+	return "missing (npx skills add jkapila/recallmem -g -s recallmem -a " + t.CLIID + ")"
+}
+
+// lockHasSkill reports whether the skills CLI's lock file lists recallmem.
+func lockHasSkill() bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".agents", ".skill-lock.json"))
+	if err != nil {
+		return false
+	}
+	var lock struct {
+		Skills map[string]json.RawMessage `json:"skills"`
+	}
+	if json.Unmarshal(b, &lock) != nil {
+		return false
+	}
+	_, ok := lock.Skills["recallmem"]
+	return ok
+}
+
+// SkillStatus is the skill state for one agent: "installed (skills CLI)", the old-copy
+// status, a "missing (...)" line with the install command, or UnreadableStatus.
+func SkillStatus(t instructionsTarget) string {
+	if t.CLIID != "" && lockHasSkill() {
+		return SkillViaCLI
+	}
+	status := ""
+	for _, d := range t.Skills {
+		state, path, err := skillState(d)
+		switch {
+		case err != nil:
+			status = UnreadableStatus
+		case state == skillForeign && namedRecallmem(path):
+			return SkillViaCLI
+		case state == skillOurs && status == "":
+			status = SkillOldCopy
+		}
+	}
+	if status == "" {
+		return skillHint(t)
+	}
+	return status
 }
 
 // InstructionsSummary is the doctor line for one agent and whether everything is installed.
-func InstructionsSummary(agent string) (string, bool) {
+// With sandboxed set, files that do not exist are reported as unverified, not missing.
+func InstructionsSummary(agent string, sandboxed bool) (string, bool) {
 	t, err := InstructionsFor(agent)
 	if err != nil {
 		return err.Error(), false
@@ -308,26 +325,23 @@ func InstructionsSummary(agent string) (string, bool) {
 	ok := true
 	if t.Rules != "" {
 		st := BlockStatus(t.Rules)
+		if sandboxed && st == "missing" {
+			st = Unverified
+		}
 		ok = ok && st == "installed"
 		parts = append(parts, fmt.Sprintf("block %s in %s", st, t.Rules))
 	}
-	for _, d := range t.Skills {
-		st := SkillStatus(d)
-		ok = ok && (st == "installed" || st == SkillViaCLI)
-		part := fmt.Sprintf("skill %s in %s", st, d)
-		if st == "missing" {
-			part += " (hint: npx skills add <repo> -g -s recallmem)"
-		}
-		parts = append(parts, part)
+	st := SkillStatus(t)
+	if sandboxed && strings.HasPrefix(st, "missing") {
+		st = Unverified + strings.TrimPrefix(st, "missing")
 	}
-	if len(parts) == 0 {
-		return "no rules file or skills folder", false
-	}
+	ok = ok && (st == SkillViaCLI || st == SkillOldCopy)
+	parts = append(parts, "skill "+st)
 	return strings.Join(parts, ", "), ok
 }
 
 // shortcut: install/uninstall do not lock the rules file, so two runs at once can lose one edit; add a lock if that ever happens.
-// CmdInstructions installs, removes or reports RecallMem's rules block and skill for one agent.
+// CmdInstructions installs, removes or reports RecallMem's rules block for one agent (uninstall also removes old skill copies).
 func CmdInstructions(args []string, stdout, stderr io.Writer) int {
 	const usageLine = "usage: recallmem instructions install|uninstall|status --agent claude|codex|antigravity|omp|pi [--dry-run]"
 	if len(args) == 0 || !slices.Contains([]string{"install", "uninstall", "status"}, args[0]) {
@@ -356,12 +370,7 @@ func CmdInstructions(args []string, stdout, stderr io.Writer) int {
 		if t.Rules != "" {
 			fmt.Fprintf(stdout, "%s rules block in %s: %s\n", *agent, t.Rules, BlockStatus(t.Rules))
 		}
-		for _, d := range t.Skills {
-			fmt.Fprintf(stdout, "%s skill in %s: %s\n", *agent, d, SkillStatus(d))
-		}
-		if t.Rules == "" && len(t.Skills) == 0 {
-			fmt.Fprintf(stdout, "%s: no rules file or skills folder\n", *agent)
-		}
+		fmt.Fprintf(stdout, "%s skill: %s\n", *agent, SkillStatus(t))
 		return 0
 	}
 	add := action == "install"
@@ -405,13 +414,12 @@ func CmdInstructions(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s has no global rules file RecallMem edits; to use the rules, copy the block from %s in the RecallMem repository into its AGENTS.md\n", *agent, BlockSource)
 	}
 
-	want, err := skillContent()
-	if err != nil {
-		fmt.Fprintln(stderr, "recallmem instructions:", err)
-		return 1
+	if add {
+		return finish(stderr, *dry)
 	}
+	// Uninstall also removes skill copies that older versions wrote, never other files.
 	for _, d := range t.Skills {
-		state, path, data, err := skillState(d)
+		state, path, err := skillState(d)
 		if err != nil {
 			fmt.Fprintln(stderr, "recallmem instructions:", err)
 			return 1
@@ -419,22 +427,7 @@ func CmdInstructions(args []string, stdout, stderr io.Writer) int {
 		switch {
 		case state == skillForeign:
 			fmt.Fprintf(stdout, "skill %s is not RecallMem's (a link or another file), left alone\n", filepath.Join(d, "recallmem"))
-		case add && state == skillOurs && data == want:
-			fmt.Fprintf(stdout, "skill already current at %s\n", path)
-		case add && *dry:
-			fmt.Fprintf(stdout, "dry run: would write %s\n", path)
-		case add:
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				fmt.Fprintln(stderr, "recallmem instructions:", err)
-				return 1
-			}
-			if err := config.WriteFileAtomic(path, []byte(want), 0o644); err != nil {
-				fmt.Fprintln(stderr, "recallmem instructions:", err)
-				return 1
-			}
-			fmt.Fprintf(stdout, "wrote skill %s\n", path)
 		case state == skillAbsent:
-			fmt.Fprintf(stdout, "no RecallMem skill in %s\n", d)
 		case *dry:
 			fmt.Fprintf(stdout, "dry run: would remove %s\n", path)
 		default:
@@ -446,7 +439,12 @@ func CmdInstructions(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "removed skill %s\n", path)
 		}
 	}
-	if *dry {
+	return finish(stderr, *dry)
+}
+
+// finish ends an install or uninstall run.
+func finish(stderr io.Writer, dry bool) int {
+	if dry {
 		fmt.Fprintln(stderr, "dry run: nothing written")
 	}
 	return 0

@@ -65,7 +65,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 
 	cfg := checkConfig(r)
 	eng := store.NewEngram(3 * time.Second)
-	checkEngram(r, eng)
+	sandboxed := checkEngram(r, eng)
 	project, source, perr := eng.ProjectInfo(*cwd)
 	if perr != nil {
 		r.line("✗", "project: "+perr.Error())
@@ -83,8 +83,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		checkRouter(r, cfg, stderr)
 	}
 	checkPrivacy(r, cfg, project, perr == nil)
-	checkHooks(r)
-	checkInstructions(r)
+	checkHooks(r, sandboxed)
+	checkInstructions(r, sandboxed)
 	checkSweep(r, *cwd)
 	checkCatchUp(r)
 	checkFirstRun(r)
@@ -129,7 +129,9 @@ func isConnRefused(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(strings.ToLower(err.Error()), "connection refused")
 }
 
-func checkEngram(r *doctorReport, eng *store.Engram) {
+// checkEngram reports engram's health. It returns true when the connection was refused,
+// which inside an agent's sandbox also means agent config files may be hidden.
+func checkEngram(r *doctorReport, eng *store.Engram) bool {
 	var health struct {
 		Version string `json:"version"`
 	}
@@ -139,9 +141,14 @@ func checkEngram(r *doctorReport, eng *store.Engram) {
 			msg += " (if this agent runs commands in a sandbox, localhost may be blocked; run doctor from a normal terminal)"
 		}
 		r.line("✗", msg)
-		return
+		if isConnRefused(err) {
+			r.line("!", "this shell looks sandboxed (engram refused); agent config files may be hidden here, so missing hooks/rules below are unverified. Run doctor from a normal terminal.")
+			return true
+		}
+		return false
 	}
 	r.line("✓", fmt.Sprintf("engram: %s healthy, version %s", eng.Base, health.Version))
+	return false
 }
 
 // checkKey reports where the API key comes from. It never prints the value.
@@ -217,12 +224,20 @@ func checkPrivacy(r *doctorReport, cfg config.Config, project string, projectKno
 	}
 }
 
+// notInstalled is the word for a hook file that does not exist: in a sandbox it may just be hidden.
+func notInstalled(sandboxed bool) string {
+	if sandboxed {
+		return hooks.Unverified
+	}
+	return "not installed"
+}
+
 // checkHooks reads each agent's hook file (read only) and reports which of RecallMem's
 // hooks are registered there.
-func checkHooks(r *doctorReport) {
+func checkHooks(r *doctorReport, sandboxed bool) {
 	for _, agent := range agents.AgentNames {
 		if agent == agents.AgentOMP || agent == agents.AgentPi {
-			checkExtension(r, agent)
+			checkExtension(r, agent, sandboxed)
 			continue
 		}
 		path, err := hooks.HookFile(agent)
@@ -240,7 +255,7 @@ func checkHooks(r *doctorReport) {
 			continue
 		}
 		if !existed {
-			r.line("!", fmt.Sprintf("hooks %s: not installed (cannot read %s)", agent, path))
+			r.line("!", fmt.Sprintf("hooks %s: %s (cannot read %s)", agent, notInstalled(sandboxed), path))
 			continue
 		}
 		installed := hooks.InstalledEvents(root, agent)
@@ -262,9 +277,9 @@ func checkHooks(r *doctorReport) {
 
 // checkInstructions reports, per agent, the global rules block and the skill copies (read only).
 // Missing or foreign ones are warnings, never failures.
-func checkInstructions(r *doctorReport) {
+func checkInstructions(r *doctorReport, sandboxed bool) {
 	for _, agent := range agents.AgentNames {
-		text, ok := hooks.InstructionsSummary(agent)
+		text, ok := hooks.InstructionsSummary(agent, sandboxed)
 		sym := "!"
 		if ok {
 			sym = "✓"
@@ -275,7 +290,7 @@ func checkInstructions(r *doctorReport) {
 
 // checkExtension reports whether omp or pi has RecallMem's extension (and, for omp,
 // whether config.yml lists it).
-func checkExtension(r *doctorReport, agent string) {
+func checkExtension(r *doctorReport, agent string, sandboxed bool) {
 	t, err := hooks.ExtensionFor(agent)
 	if err != nil {
 		r.line("!", "hooks "+agent+": "+err.Error())
@@ -287,7 +302,7 @@ func checkExtension(r *doctorReport, agent string) {
 		return
 	}
 	if state != hooks.ExtSame {
-		r.line("!", fmt.Sprintf("hooks %s: extension not installed at %s", agent, t.File))
+		r.line("!", fmt.Sprintf("hooks %s: extension %s at %s", agent, notInstalled(sandboxed), t.File))
 		return
 	}
 	if agent == agents.AgentOMP {
