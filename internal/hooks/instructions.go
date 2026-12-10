@@ -34,6 +34,23 @@ var (
 	skillSource       = strings.ReplaceAll(recallmem.SkillMD, "\r\n", "\n")
 )
 
+// blockLines finds the marker lines: a line that is exactly a marker once trimmed. A line that
+// starts like a marker but has more on it counts as bad; a marker mentioned mid-line is prose.
+func blockLines(lines []string) (begins, ends []int, bad int) {
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(t, blockBegin) && strings.HasSuffix(t, "-->"):
+			begins = append(begins, i)
+		case t == blockEnd:
+			ends = append(ends, i)
+		case strings.HasPrefix(t, blockBegin) || strings.HasPrefix(t, blockEnd):
+			bad++
+		}
+	}
+	return
+}
+
 // EditBlock adds (or replaces) or removes RecallMem's marked block in a rules file's text.
 // With no markers, add appends the block after one blank line. With one begin line before
 // one end line, the lines between them (inclusive) are replaced or removed; removal also
@@ -47,14 +64,9 @@ func EditBlock(orig, block string, add bool) (string, bool, error) {
 	// Only the block takes the file's line ending; other lines stay byte-for-byte.
 	block = strings.ReplaceAll(strings.TrimRight(strings.ReplaceAll(block, "\r\n", "\n"), "\n")+"\n", "\n", eol)
 	lines := strings.SplitAfter(orig, "\n")
-	begins, ends := []int{}, []int{}
-	for i, l := range lines {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, blockBegin) {
-			begins = append(begins, i)
-		} else if strings.HasPrefix(t, blockEnd) {
-			ends = append(ends, i)
-		}
+	begins, ends, bad := blockLines(lines)
+	if bad > 0 {
+		return "", false, fmt.Errorf("a RecallMem marker line has other text on it, nothing changed")
 	}
 	isBlank := func(l string) bool { return l == "\n" || l == "\r\n" }
 	var out string
@@ -188,12 +200,35 @@ func skillState(dir string) (state int, path, data string, err error) {
 }
 
 // resolveRules follows a symlinked rules file (dotfile repos), so the write replaces the
-// target and keeps the link.
-func resolveRules(path string) string {
-	if p, err := filepath.EvalSymlinks(path); err == nil {
-		return p
+// target and keeps the link. A dangling link resolves to its target, which is created;
+// if the target's folder is missing it is an error. A link is never replaced.
+func resolveRules(path string) (string, error) {
+	for range 40 {
+		if p, err := filepath.EvalSymlinks(path); err == nil {
+			return p, nil
+		}
+		fi, err := os.Lstat(path)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			return path, nil
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		if !isDir(filepath.Dir(target)) {
+			return "", fmt.Errorf("%s is a link to %s, whose folder does not exist; create it or fix the link", path, target)
+		}
+		path = target
 	}
-	return path
+	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
+}
+
+func begins(text string) bool {
+	b, _, _ := blockLines(strings.SplitAfter(text, "\n"))
+	return len(b) > 0
 }
 
 // BlockStatus is "installed", "outdated", "missing" or "malformed" for a rules file.
@@ -208,7 +243,7 @@ func BlockStatus(path string) string {
 		return "malformed"
 	case !changed:
 		return "installed"
-	case strings.Contains(string(b), blockBegin):
+	case begins(string(b)):
 		return "outdated"
 	}
 	return "missing"
@@ -255,6 +290,7 @@ func InstructionsSummary(agent string) (string, bool) {
 	return strings.Join(parts, ", "), ok
 }
 
+// shortcut: install/uninstall do not lock the rules file, so two runs at once can lose one edit; add a lock if that ever happens.
 // CmdInstructions installs, removes or reports RecallMem's rules block and skill for one agent.
 func CmdInstructions(args []string, stdout, stderr io.Writer) int {
 	const usageLine = "usage: recallmem instructions install|uninstall|status --agent claude|codex|antigravity|omp|pi [--dry-run]"
@@ -296,7 +332,11 @@ func CmdInstructions(args []string, stdout, stderr io.Writer) int {
 
 	// The rules file first: a malformed one stops the run before anything is written.
 	if t.Rules != "" {
-		path := resolveRules(t.Rules)
+		path, err := resolveRules(t.Rules)
+		if err != nil {
+			fmt.Fprintln(stderr, "recallmem instructions:", err)
+			return 1
+		}
 		orig, err := os.ReadFile(path)
 		existed := err == nil
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -73,12 +73,15 @@ func cmdSave(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem: save: refusing text that contains <private>; nothing was saved")
 		return 2
 	}
-	it, ok := memory.ParseItem("- [" + kind + "] " + text + " #x")
-	if !ok || strings.ContainsAny(text, "\r\n") {
-		fmt.Fprintf(stderr, "recallmem: save: bad item (kind fact|decision|user|handoff; value 1-300 bytes on one line)\n")
+	if strings.ContainsAny(text, "\r\n") {
+		fmt.Fprintf(stderr, "recallmem: save: bad item (value must be on one line)\n")
 		return 2
 	}
-	it.Tags = tags
+	// Built directly, not parsed: a '#' inside the value ("color: #ff0000") is not a tag.
+	it := memory.Item{Kind: kind, Value: text, Tags: tags}
+	if k, v, found := strings.Cut(text, ": "); found && kind != "handoff" {
+		it.Key, it.Value = k, strings.TrimSpace(v)
+	}
 	project, cwd, eng, err := memoryProject(cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "recallmem: save: %v\n", err)

@@ -91,19 +91,20 @@ func ParseItem(line string) (Item, bool) {
 		it.Since = s[1]
 		rest = rest[:len(rest)-len(s[0])]
 	}
+	rest = strings.TrimSpace(rest)
+	if i := strings.Index(rest, ": "); i > 0 && it.Kind != "handoff" && validKey(rest[:i]) {
+		it.Key, rest = rest[:i], strings.TrimSpace(rest[i+2:])
+	}
+	// Trailing #tags are tags only if a value remains: "color: #ff0000" keeps its value.
 	for {
 		t := tagRe.FindStringSubmatch(rest)
-		if t == nil {
+		if t == nil || strings.TrimSpace(rest[:len(rest)-len(t[0])]) == "" {
 			break
 		}
 		it.Tags = append([]string{t[1]}, it.Tags...)
 		rest = rest[:len(rest)-len(t[0])]
 	}
-	rest = strings.TrimSpace(rest)
-	it.Value = rest
-	if i := strings.Index(rest, ": "); i > 0 && it.Kind != "handoff" && validKey(rest[:i]) {
-		it.Key, it.Value = rest[:i], strings.TrimSpace(rest[i+2:])
-	}
+	it.Value = strings.TrimSpace(rest)
 	if it.Value == "" || len(it.Value) > maxValue {
 		return Item{}, false
 	}
@@ -232,6 +233,9 @@ func Merge(text string, items []Item, today string) (string, Result) {
 		if it.Kind == "handoff" {
 			it.Key = ""
 		}
+		if p, ok := ParseItem(Format(it)); ok { // compare in the form the file stores ("see #42" reads back as "see" #42)
+			it.Value, it.Tags = p.Value, p.Tags
+		}
 		i := d.find(it)
 		if i < 0 {
 			it.Since = today
@@ -333,7 +337,13 @@ func Dir() (string, error) {
 	return config.UserDir("XDG_DATA_HOME", filepath.Join(".local", "share"), "recallmem", "memory")
 }
 
-// File is the memory file of a project; separators in the name become underscores (like the brief file).
+// fileName makes a project name safe as a file name on every platform.
+func fileName(project string) string {
+	return strings.NewReplacer("/", "_", `\`, "_", ":", "_", "*", "_", "?", "_", `"`, "_", "<", "_", ">", "_", "|", "_").Replace(project) + ".md"
+}
+
+// File is the memory file of a project: Dir()/projects/<project>.md, so no project name
+// can collide with user.md. A file from the old layout (Dir()/<project>.md) is moved once.
 func File(project string) (string, error) {
 	if strings.TrimSpace(project) == "" {
 		return "", fmt.Errorf("%w: empty project", ErrInvalid)
@@ -342,7 +352,13 @@ func File(project string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, strings.NewReplacer("/", "_", `\`, "_").Replace(project)+".md"), nil
+	path := filepath.Join(dir, "projects", fileName(project))
+	if old := filepath.Join(dir, fileName(project)); project != "user" && !fileExists(path) && fileExists(old) {
+		if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
+			os.Rename(old, path) // best effort; on failure the project starts a fresh file
+		}
+	}
+	return path, nil
 }
 
 // UserFile holds the user items, shared by all projects; it is never synced to engram.
@@ -377,6 +393,8 @@ func Clean(it Item) (out Item, rules []string, err error) {
 		return out, hits, fmt.Errorf("%w: unterminated private key", ErrInvalid)
 	}
 	switch {
+	case it.Key != "" && out.Key == "":
+		return out, hits, fmt.Errorf("%w: key is empty after removing <private> text", ErrInvalid)
 	case out.Kind != "fact" && out.Kind != "decision" && out.Kind != "user" && out.Kind != "handoff":
 		return out, hits, fmt.Errorf("%w: unknown kind %q", ErrInvalid, out.Kind)
 	case out.Value == "" || len(out.Value) > maxValue:
@@ -395,6 +413,7 @@ func Clean(it Item) (out Item, rules []string, err error) {
 }
 
 // lock takes a small lock file next to path; a lock older than 10 minutes is taken over.
+// shortcut: two processes can both take over a stale lock at once (rare, needs a >10 min stale lock), use O_EXCL rename if it ever bites.
 func lock(path string) (func(), error) {
 	lp := path + ".lock"
 	deadline := time.Now().Add(10 * time.Second)

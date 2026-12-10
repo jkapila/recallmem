@@ -224,3 +224,50 @@ func TestForget(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProjectNamedUserHasOwnFileAndMigrates(t *testing.T) {
+	isolate(t)
+	dir, _ := Dir()
+	pf, _ := File("user")
+	uf, _ := UserFile()
+	if pf == uf {
+		t.Fatal("project user shares user.md")
+	}
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(dir+"/demo.md", []byte("old"), 0o600)
+	os.WriteFile(dir+"/user.md", []byte("keep"), 0o600)
+	p, _ := File("demo")
+	if b, err := os.ReadFile(p); err != nil || string(b) != "old" {
+		t.Fatalf("not migrated: %v %q", err, b)
+	}
+	File("user")
+	if b, _ := os.ReadFile(dir + "/user.md"); string(b) != "keep" {
+		t.Fatal("user.md moved")
+	}
+	if p, _ := File(`a:b*c?"d<e>f|g`); strings.ContainsAny(strings.TrimPrefix(p, dir), `:*?"<>|`) {
+		t.Fatalf("unsafe name %s", p)
+	}
+}
+
+func TestHashInValueIsNotATag(t *testing.T) {
+	it, ok := ParseItem("- [fact] color: #ff0000 (since 2026-01-01)")
+	if !ok || it.Key != "color" || it.Value != "#ff0000" || len(it.Tags) != 0 {
+		t.Fatalf("%+v", it)
+	}
+	// "see #42" saved directly reads back stable: saving it twice is a no-op
+	doc, _ := Merge("", []Item{{Kind: "fact", Key: "issue", Value: "see #42"}}, "2026-01-01")
+	if !strings.Contains(doc, "- [fact] issue: see #42 (since") {
+		t.Fatal(doc)
+	}
+	if out, res := Merge(doc, []Item{{Kind: "fact", Key: "issue", Value: "see #42"}}, "2026-02-01"); out != doc || len(res.Unchanged) != 1 {
+		t.Fatalf("not idempotent:\n%s", out)
+	}
+}
+
+func TestBadKeyIsInvalid(t *testing.T) {
+	for _, k := range []string{"a:b", strings.Repeat("k", 61), "<private>x</private>"} {
+		if _, _, err := Clean(Item{Kind: "fact", Key: k, Value: "v"}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("key %q: %v", k, err)
+		}
+	}
+}

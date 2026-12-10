@@ -110,3 +110,16 @@ func TestSaveEngramSyncFailureWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSaveKeepsHashInValue(t *testing.T) {
+	saveEnv(t)
+	cwd := t.TempDir()
+	for _, text := range []string{"color: #ff0000", "issue: see #42"} {
+		if code, out, errOut := runCLI("save", "fact", text, "--cwd", cwd); code != 0 || !strings.Contains(out, "- [fact] "+text) {
+			t.Fatalf("%q: %d %q %q", text, code, out, errOut)
+		}
+	}
+	if code, _, _ := runCLI("save", "fact", "a:b: v", "--cwd", cwd); code != 2 {
+		t.Fatalf("invalid key exit %d", code)
+	}
+}

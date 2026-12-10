@@ -483,7 +483,7 @@ func cutBrief(s string, n int) string {
 		}
 	}
 	const dropCap = 300
-	limit := n - dropCap - 1
+	limit := n - dropCap - 2 // the tail joins with "\n\n"
 	for rank := 1; rank <= 4; rank++ {
 		for _, sec := range secs {
 			if briefRank(sec.name) != rank {
@@ -532,6 +532,9 @@ func cutBrief(s string, n int) string {
 			break
 		}
 		line += sep + d
+	}
+	if out == "" {
+		return line + tail
 	}
 	return out + "\n\n" + line + tail
 }
@@ -795,7 +798,7 @@ func memoryBlock(project string, items []memory.Item, ceiling int) []string {
 }
 
 // newerHandoff is the newest saved handoff item when no session summary exists or it
-// was saved on a later day than the latest summary ended.
+// was saved on or after the day the latest summary ended.
 func newerHandoff(items []memory.Item, latest store.Observation, haveSummary bool) *memory.Item {
 	var best *memory.Item
 	for i := range items {
@@ -806,7 +809,7 @@ func newerHandoff(items []memory.Item, latest store.Observation, haveSummary boo
 	if best == nil {
 		return nil
 	}
-	if at, ok := summaryEnded(latest); haveSummary && ok && best.Since <= at.UTC().Format("2006-01-02") {
+	if at, ok := summaryEnded(latest); haveSummary && ok && best.Since < at.UTC().Format("2006-01-02") {
 		return nil
 	}
 	return best

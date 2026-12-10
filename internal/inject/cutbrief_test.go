@@ -78,3 +78,12 @@ func TestCutBriefListsDroppedSections(t *testing.T) {
 		}
 	}
 }
+
+func TestCutBriefNeverExceedsN(t *testing.T) {
+	s := fixtureBrief()
+	for n := 1700; n < len(s); n++ { // below that, the always-whole sections alone exceed n
+		if got := cutBrief(s, n); len(got) > n || strings.HasPrefix(got, "\n") {
+			t.Fatalf("n=%d len=%d prefix %q", n, len(got), got[:min(10, len(got))])
+		}
+	}
+}

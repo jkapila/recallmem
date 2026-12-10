@@ -1,6 +1,8 @@
 package hooks
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -90,5 +92,42 @@ func TestEmbeddedBlockShape(t *testing.T) {
 	s, err := skillContent()
 	if err != nil || !strings.Contains(s, "---\n"+skillMarker+"\n") {
 		t.Errorf("skill marker not after the frontmatter: %v", err)
+	}
+}
+
+func TestEditBlockRefusesTextOnMarkerLine(t *testing.T) {
+	orig := "a\n<!-- recallmem:begin v1 -->\nx\n<!-- recallmem:end --> my note\n"
+	for _, add := range []bool{true, false} {
+		if _, _, err := EditBlock(orig, testBlock, add); err == nil {
+			t.Errorf("add=%v: no error", add)
+		}
+	}
+	prose := "see <!-- recallmem:begin v1 --> in the docs\n"
+	if _, changed, err := EditBlock(prose, testBlock, true); err != nil || !changed {
+		t.Fatalf("prose mention: %v %v", changed, err)
+	}
+}
+
+func TestBlockStatusIgnoresProse(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "R.md")
+	os.WriteFile(p, []byte("see <!-- recallmem:begin v1 --> in the docs\n"), 0o600)
+	if got := BlockStatus(p); got != "missing" {
+		t.Fatal(got)
+	}
+}
+
+func TestResolveRulesKeepsDanglingSymlink(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "dots"), 0o755)
+	link := filepath.Join(d, "CLAUDE.md")
+	os.Symlink("dots/CLAUDE.md", link)
+	got, err := resolveRules(link)
+	if err != nil || got != filepath.Join(d, "dots", "CLAUDE.md") {
+		t.Fatalf("%q %v", got, err)
+	}
+	bad := filepath.Join(d, "B.md")
+	os.Symlink("nodir/B.md", bad)
+	if _, err := resolveRules(bad); err == nil {
+		t.Fatal("no error for missing target folder")
 	}
 }

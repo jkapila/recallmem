@@ -45,6 +45,10 @@ func TestNewerHandoffShowsFirst(t *testing.T) {
 	if !strings.Contains(out, "## Last session\n### Handoff (saved by agent, 2026-12-09)\nresume with B4\n\n### Goal") {
 		t.Fatalf("out:\n%s", out)
 	}
+	same := []memory.Item{{Kind: "handoff", Value: "same day", Since: "2026-12-05"}}
+	if out, _ := renderInjectMem([]store.Observation{sumObs}, memCfg(), "", "demo", same); !strings.Contains(out, "same day") {
+		t.Fatalf("same-day handoff hidden:\n%s", out)
+	}
 	older := []memory.Item{{Kind: "handoff", Value: "stale", Since: "2026-12-04"}}
 	if out, _ := renderInjectMem([]store.Observation{sumObs}, memCfg(), "", "demo", older); strings.Contains(out, "stale") || strings.Contains(out, "## Memory") {
 		t.Fatalf("old handoff shown:\n%s", out)
