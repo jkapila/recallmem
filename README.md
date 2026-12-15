@@ -43,6 +43,9 @@ recallmem instructions install --agent claude            # rules block (also: co
 ## Everyday use
 
 - `recallmem show` previews the context for the current directory; `recallmem show --cwd DIR` previews another directory.
+- `recallmem status` shows the project, its last summary, unsaved sessions and the last inject (`--cwd DIR` for another folder).
+- `recallmem sessions` lists this folder's agent sessions and whether RecallMem saved each one; `--cwd DIR` picks another folder and `--all` gives one row per folder. It reads metadata only and sends nothing.
+- `recallmem brief --seed [--force]` builds and saves the project brief from the last session summaries. `--force` (which needs `--seed`) also uses low-value summaries. Both `brief --seed` and `starter` make an LLM call.
 - `recallmem starter` creates a brief from project docs and recent history. It merges an existing brief and explains that before asking for confirmation. `[starter] max_input_bytes` caps its input; the history used is named in the saved line and logged to `summarize.log`.
 - `recallmem retry --dry-run` lists failed summaries; `recallmem retry` retries them. `recallmem retry --clear` removes failed sessions from the queue; `--waiting` includes sessions waiting for privacy approval.
 - For a remote endpoint, `recallmem allow PROJECT` permits that project's redacted transcripts to be sent. `recallmem deny PROJECT` records a refusal. An agent must ask you before running `allow`.
@@ -59,14 +62,14 @@ recallmem instructions install --agent claude            # rules block (also: co
 
 ## Privacy
 
-RecallMem uses a local endpoint by default. A remote endpoint sends transcript text off this machine, and only projects listed in `privacy.remote_projects` may use it. Secrets and personal data are redacted before a model call; redaction is always on for remote endpoints. This is best effort, not a guarantee. If a project is not allowed, or an unterminated PEM private key is detected, RecallMem skips the remote call. It fails closed rather than sending uncertain content. Tool calls and tool output are not sent.
+RecallMem uses a local endpoint by default. A remote endpoint sends transcript text off this machine, so only allowed projects may use it. A project is allowed if it is listed in `privacy.remote_projects`, or if it is a subfolder of a listed folder. A subfolder that is its own git repository is not included and must be listed itself. `recallmem deny PROJECT` blocks a subfolder you do not want to send. Folders are matched by name, not full path, so subfolders of another folder with the same name are allowed too. Secrets and personal data are redacted before a model call; redaction is always on for remote endpoints. This is best effort, not a guarantee. If a project is not allowed, or an unterminated PEM private key is detected, RecallMem skips the remote call. It fails closed rather than sending uncertain content. Tool calls and tool output are not sent.
 
 ## Configuration
 
 The config is `~/.config/recallmem/config.toml` (or `$XDG_CONFIG_HOME/recallmem/config.toml`). `RECALLMEM_CONFIG` selects another file and `ENGRAM_URL` selects another engram server. Common settings:
 
 - `[llm] base_url`, `model`, `api_key_env`, and input/output token limits select the model and its limits.
-- `[privacy] remote_projects` is the remote allow-list; `redact` controls local redaction (remote redaction cannot be disabled).
+- `[privacy] remote_projects` lists the projects, and folders, allowed to use a remote endpoint (see Privacy); `redact` controls local redaction (remote redaction cannot be disabled).
 - `[inject] max_bytes` and `brief_bytes` control injected context size.
 - `[starter] history_sessions` and `max_input_bytes` control starter history and total input; the input cap defaults to 131072 bytes.
 
@@ -84,7 +87,7 @@ See [config.example.toml](config.example.toml) for the available settings and de
 
 ## Troubleshooting
 
-- Run `recallmem doctor`. `✓` means the check passed, `!` is a warning, and `✗` is a failure. `recallmem doctor --no-llm` skips the model request, and `recallmem doctor --full` shows every check. `recallmem sessions` lists the agent sessions for a folder and whether RecallMem saved them.
+- Run `recallmem doctor`. `✓` means the check passed, `!` is a warning, and `✗` is a failure. `recallmem doctor` prints a short summary by default, `recallmem doctor --no-llm` skips the model request, and `recallmem doctor --full` shows every check. `recallmem sessions` lists the agent sessions for a folder and whether RecallMem saved them.
 - Check `~/.local/state/recallmem/summarize.log` (or the XDG state directory) for summary, privacy-skip, starter and retry details. Secret values are not logged.
 - If a summary failed, use `recallmem retry --dry-run`, then `recallmem retry`. A remote privacy skip is not a failed session; allow the project only after your approval.
 - `recallmem show` previews current memory; it may differ from what was injected earlier. Doctor checks engram, project, config, key, model, privacy, hooks and recent runs (`--full` for every check).

@@ -70,7 +70,7 @@ recallmem doctor
 
 ## Privacy: remote allow or deny
 
-Keep the endpoint local by default. For a remote endpoint, transcript text leaves the machine only for projects in `privacy.remote_projects`; redaction is mandatory. Redaction is best effort. `<private>…</private>` text is removed before summarization, and an unclosed tag hides the rest of that turn.
+Keep the endpoint local by default. For a remote endpoint, transcript text leaves the machine only for allowed projects (listed in `privacy.remote_projects`, or inside a listed folder without its own `.git`); redaction is mandatory. Redaction is best effort. `<private>…</private>` text is removed before summarization, and an unclosed tag hides the rest of that turn.
 
 If a project needs remote summarization, explain that redacted transcript text will be sent to the configured remote host. Ask the user first. **Never run `recallmem allow PROJECT` without the user's explicit approval.** Then:
 

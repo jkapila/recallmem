@@ -120,7 +120,7 @@ A warning goes to stderr when `inject.max_bytes` is smaller than `inject.brief_b
  session text ─► base_url is localhost? ── yes ──► summarize locally
                         │ no (e.g. OpenRouter)
                         ▼
-              project in remote_projects? ── no ──► skip, log, send nothing
+              project allowed (below)? ── no ──► skip, log, send nothing
                         │ yes
                         ▼
               drop <private>…</private>, redact secrets and PII
@@ -152,13 +152,15 @@ Redaction is a best effort, not a guarantee. Set `redact = true` (the default) f
 
 Config (`[privacy]`):
 
-- `remote_projects`: the engram projects that may use a remote `base_url`. Empty (the default) means no project may.
+- `remote_projects`: the engram projects, and folders, that may use a remote `base_url`. Empty (the default) means no project may.
 - `redact`: default `true`. It cannot be turned off for a remote endpoint.
 - `auto_allow_new`: default `false`. When `true`, a new project is listed in `remote_projects` on its first session, with no question.
 
+**Which projects are allowed.** A project is allowed when it is listed in `remote_projects`, or when its folder sits inside a plain folder (one without its own `.git`) whose name is listed. The folder name is lower-cased before the match, so a folder entry must be in lower case. The walk up never leaves a git repository: a folder with its own `.git` must be listed itself, and the walk stops at the first folder holding `.git` (that folder's own name is still checked). `recallmem deny PROJECT` blocks an inherited allowance; if `projects.json` cannot be read, an inherited allowance is refused, while a project listed directly stays allowed. Known limit: matching is by name, so another folder with the same name as a listed project also passes to its subfolders.
+
 **Fail closed.** For a remote endpoint, a session is skipped (no LLM call, not marked done, so it can be summarized later) when:
 
-- its project is not in `remote_projects`, or
+- its project is not allowed (see above), or
 - redaction found an unterminated PEM private key (a BEGIN line with no END), since masking may have cut it short.
 
 A complete PEM block or an entropy token is masked like any other match, and the text is sent. Masking has already removed the value.
@@ -318,7 +320,7 @@ the error names that file.
                   denied before? ── yes ──► print nothing
                         │ no
                         ▼
-      local LLM, listed in remote_projects, or auto_allow_new?
+      local LLM, allowed (see Privacy), or auto_allow_new?
              │ yes                                │ no
              ▼                                    ▼
    tell agent: memory starts now        agent asks you once per session:
@@ -331,7 +333,7 @@ When engram has no memory for a project (no observations and no local brief), th
 `## RecallMem` block instead of nothing. What it says depends on the endpoint:
 
 - **Local `base_url`**: the session will be summarized locally.
-- **Remote, project already in `remote_projects`**: summaries go to the remote host, redacted.
+- **Remote, project already allowed**: summaries go to the remote host, redacted.
 - **Remote, project not listed**: the agent asks you once whether to send redacted summaries of this project to that host. Answer with:
   - `recallmem allow <project>` to list it in `privacy.remote_projects`. The config keeps its comments, the previous file goes to `config.toml.bak`, and `--dry-run` shows the change first.
   - `recallmem deny <project>` to record the refusal in `~/.local/state/recallmem/projects.json`. RecallMem stops asking and prints nothing new for that project. The config is not changed.

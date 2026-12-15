@@ -1,20 +1,24 @@
 # Status
 
-Snapshot for any agent (Claude, Codex, Antigravity) picking up this repo. Updated 2026-12-05.
+Snapshot for any agent (Claude, Codex, Antigravity) picking up this repo. Updated 2026-12-15.
 
 ## Current state
 
 - Go, standard library only, one binary (`cmd/recallmem` plus `internal/` packages; layout in AGENTS.md).
-- Local commits on `main`; the user pushes. The current version is v0.1.7, tagged locally and not pushed; v0.1.6 is the last tag on origin (checked 2026-12-15).
+- Local commits on `main`; the user pushes. The current version is v0.1.7; the user pushes tags.
 - Install after changes: `go build -o ~/.local/bin/recallmem ./cmd/recallmem` from the repo root. Never build `.`: the root is now a library package, so `go build -o ... .` exits 0 and writes an archive over the binary, which breaks every hook.
 - The skill is installed with the skills.sh CLI (`npx skills add ... -s recallmem`); the rules block comes from `recallmem instructions`, which no longer copies the skill (uninstall removes old managed copies); doctor shows "unverified (sandboxed?)" when engram refuses the connection.
-- Tests: 194 top-level, all pass. Run `go test ./...` outside the Codex sandbox (httptest is blocked there).
+- Tests: 344 top-level `func Test`, all pass. Run `go test ./...` outside the Codex sandbox (httptest is blocked there).
 
 Recent commits:
-- `d8cd4da` fix(inject): Last session is selected by transcript end time (`Ended:`), not summary write time; catch-up covers sessions without an end event.
-- `4b1b326` feat(starter): merge into an existing brief, add `[starter] max_input_bytes` (default 131072), and record history use in the saved line and `summarize.log`.
-- `285a9ea` feat(summary): add Handoff and show it first in Last session.
-- In progress: Claude start notice using hook JSON with `systemMessage` and `additionalContext` (Handoff is implemented and shown first in Last session).
+- `8237c69` docs: STATUS names v0.1.7 and the last pushed tag
+- `ecd2054` feat: short doctor by default, --full for every check, terminal colours; recallmem sessions
+- `2dde655` feat: brief --seed --force, and a clear error for each empty-seed case
+- `d9b45f9` fix: a subfolder of an allowed folder inherits the allow
+- `1c9d74d` fix: v0.1.6 review fixes, per-folder status, explicit facts win, shorter help
+- `f1ff59e` test: clear an inherited RECALLMEM_INNER in tests that call Run directly
+- `e395af1` feat: slice C wave 2: fact extraction, first-seen dates, recallmem mcp, memory --edit
+- `f883f26` fix: skill comes only from the skills.sh CLI; doctor and show handle sandboxed shells
 
 Phases (docs/SPEC.md):
 - Phase 1 done: summarize, inject, brief, doctor, redaction, checkpoints, fading, init, Claude and Codex hooks.
@@ -24,22 +28,24 @@ Phases (docs/SPEC.md):
 Live tests:
 - Codex: inject works. Summary failed with 401 when the shell lacked OPENROUTER_API_KEY. The key is in ~/.zshrc; start agents from a fresh zsh.
 - Antigravity: inject works. A mid-run checkpoint was saved. The sweep summarizes at the next session start (AGY has no SessionEnd).
-- Claude Code: hook JSON session-start notice needs live confirmation.
-- omp and pi: built, never run live.
+- Claude Code: hooked up and used daily. The hook JSON session-start notice still needs live confirmation.
+- omp: RecallMem has handled at least one real omp session. pi: built, never run live.
 
 ## Open items, in order
 
-1. Retry resolves the project from the saved cwd. If that dir was deleted (removed worktree), engram falls back to the dir basename and the privacy gate skips it. Fix: record the engram project in session state at failure time and use it in retry.
-2. Before the first push: rewrite history to drop the built binary committed once (untracked in f94810e, still in history).
-3. Hook up Claude Code (`recallmem init --agent claude`) and live-test; then live-test omp and pi.
-4. Decide inject.brief_bytes. Briefs keep stale facts when commits happen outside hooked sessions.
-5. Phase 3 viewer.
+1. Find out why many sessions show "not seen" in `recallmem sessions` (28 of 65 in mltreelib).
+2. Record a saved marker at save time. The "saved" state reads engram's newest 200 rows, so an older saved session can show as "processed" or "unknown".
+3. Retry must use the project recorded at failure time (Kanzo #112). Not fixed: a failure records the cwd only (internal/summarize/retry.go), and only a checkpoint pins the project (checkpoint.go), so retry still resolves it from the cwd. If that dir was deleted, the privacy gate can skip the session.
+4. Inject off switch and canary line (Kanzo #113).
+5. Starter briefs use little session history.
+6. Phase 3 viewer.
 
 Known caveats:
 - The first-session ask repeats every session until decided (no once-a-day limit).
 - A skipped starter is not counted.
 - Antigravity sub-agent conversations are skipped by the sweep.
 - projects.json writes have no lock.
+- Decide inject.brief_bytes. Briefs keep stale facts when commits happen outside hooked sessions.
 
 ## Working rules
 
@@ -66,7 +72,7 @@ The engram coupling is small and sits in internal/store. Plan:
 2. Add a `files` store first: plain markdown under ~/.local/share/recallmem/<project>/ (no server, no dependency). It proves the interface, and it lets someone without engram use RecallMem.
 3. Add other stores (Cognee, Qdrant, mem0, ...) only when someone asks, each as a small adapter.
 Validation: the same test suite runs against every store (fake engram server, files store in a temp dir); one week of live use on the files store must give the same probe answers as engram.
-Public or private: keep it private while using it daily for 2-4 weeks with ratings. Go public once the store interface and the files store exist, the history rewrite is done, and the ratings show it helps.
+The GitHub repository is public. Announce it more widely once the files store exists and the ratings show it helps.
 
 ## Planned next: canary and off switch (do these before the viewer)
 
@@ -91,7 +97,6 @@ Order to follow: use it daily, add canary and off switch, pause agentmemory for 
 | Clean uninstall and `recallmem export` | Easy to leave; the data is theirs |
 | Tested on macOS and native Windows | Only Linux and WSL have been run |
 | Measuring plan shipped (canary, off switch, `rate`, version stamp) | Shows it helps; that is what makes people try it |
-| Git history rewrite (drop the committed binary), then version tags | Clean first push |
 | Doctor: show the Antigravity sweep line only for folders AGY has used | Today it warns "has not run" in folders AGY never opened |
 
 ## Lesson for phase 4 (code map / AST graph), from the user
