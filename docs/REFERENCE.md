@@ -298,6 +298,9 @@ marker is older than `fade.brief_fade_days`. `recallmem brief` shows the markers
 To start a brief for a project that already has summaries, run `recallmem brief --seed [--count N]`. It reads the last
 `brief.seed_count` (default 20) session summaries in one LLM call and saves the result. When that input would go over
 `llm.max_input_tokens`, the oldest summaries are left out and the log says how many were used.
+With `--force`, summaries skipped as low value (agentmemory, "User asks") are used too, a newest summary that is too big is trimmed
+after redaction (`llm.max_input_tokens` stays a hard cap), and a project with no summaries gets the starter brief
+instead. `--force` never bypasses `privacy.remote_projects` or redaction, and it needs `--seed`.
 
 Replies are read by their headings, not only the exact spelling: any heading level, bold lines, a trailing colon, any case
 and common names (Goal, Project goal, Next Steps) are mapped to the canonical `## Overall goal` (brief) or `## Goal` and
@@ -379,7 +382,7 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | `recallmem show [--cwd DIR]` | Prints what inject would print for a directory, then a budget line on stderr. For humans; writes nothing. |
 | `recallmem summarize --agent claude\|codex` | Reads hook JSON on stdin, starts `summarize-run` detached, returns at once. |
 | `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
-| `recallmem brief [--cwd DIR] [--seed [--count N]]` | Prints the project brief (with its seen markers). `--seed` builds and saves a brief from the last `brief.seed_count` (default 20) session summaries, or N with `--count` (one LLM call). |
+| `recallmem brief [--cwd DIR] [--seed [--count N] [--force]]` | Prints the project brief (with its seen markers). `--seed` builds and saves a brief from the last `brief.seed_count` (default 20) session summaries, or N with `--count` (one LLM call). `--force` uses low-value summaries, trims an oversized newest one to fit, or falls back to the starter. |
 | `recallmem doctor [--cwd DIR] [--no-llm]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. One line per check; exits 1 if a check fails. `--no-llm` skips the LLM request. |
 | `recallmem instructions install\|uninstall\|status --agent claude\|codex\|antigravity\|omp\|pi [--dry-run]` | Adds, replaces or removes the marked block `<!-- recallmem:begin v1 ... recallmem:end -->` in the global rules file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`; omp and pi have none). Does not install the skill: that is `npx skills add jkapila/recallmem -g -s recallmem -a <claude-code|codex|antigravity|pi>` (omp: copy the SKILL.md by hand). `status` and `doctor` show the skill as "installed (skills CLI)" (a SKILL.md named recallmem, a file or link, in that agent's own skills folder; the lock file alone is not enough), "installed (old RecallMem copy...)" or "missing (...)"; `uninstall` also removes old managed copies. Refuses malformed markers, backs up to `<file>.recallmem.bak`, keeps CRLF, never touches a foreign skill. `init` runs it unless `--no-instructions`; `doctor` reports it. |
 | `recallmem hooks install\|uninstall\|status --agent claude\|codex [--dry-run]` | Adds, removes or shows RecallMem's `SessionStart`, `Stop` and `SessionEnd` hook entries in `~/.claude/settings.json` or `~/.codex/hooks.json`. See [Register the hooks](#register-the-hooks). |

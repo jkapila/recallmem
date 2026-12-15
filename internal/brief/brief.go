@@ -333,13 +333,22 @@ func dateOf(o store.Observation) string {
 }
 
 // seedBrief builds a first brief from the newest session summaries in one LLM call.
-func seedBrief(ctx context.Context, cfg config.Config, eng store.Store, project, cwd string, count int, logw io.Writer) (string, error) {
-	input, err := SeedInput(eng, project, cfg, count, logw)
+func seedBrief(ctx context.Context, cfg config.Config, eng store.Store, project, cwd string, count int, force bool, logw io.Writer) (string, error) {
+	input, err := SeedInput(eng, project, cfg, count, force, logw)
+	if errors.Is(err, errNoSummaries) && force {
+		fmt.Fprintf(logw, "recallmem: no session summaries for project %s; building a starter brief instead\n", project)
+		if err := RunStarter(ctx, cfg, eng, project, cwd, logw); err != nil {
+			return "", err
+		}
+		return currentBrief(eng, project)
+	}
 	if err != nil {
 		return "", err
 	}
 	return writeBrief(ctx, cfg, eng, project, cwd, input, logw)
 }
+
+var errNoSummaries = errors.New("no session summaries for project")
 
 // lowValueSummary reports a session summary the seed skips: one made by
 // agentmemory, or a generic "User asks" title.
@@ -350,8 +359,9 @@ func lowValueSummary(o store.Observation) bool {
 // SeedInput is the text that brief --seed sends: the current brief and the newest
 // count session summaries. Low-value summaries are skipped and not counted. When the
 // input would go over llm.max_input_tokens, the oldest summaries are left out, and the
-// log says how many were used.
-func SeedInput(eng store.Store, project string, cfg config.Config, count int, logw io.Writer) (string, error) {
+// log says how many were used. With force, low-value summaries are used too and an
+// oversized newest summary is sent whole and trimmed after redaction (the cap stays hard).
+func SeedInput(eng store.Store, project string, cfg config.Config, count int, force bool, logw io.Writer) (string, error) {
 	obs, err := eng.RecentObservations(project, store.RecentFetchLimit)
 	if err != nil {
 		return "", err
@@ -371,7 +381,7 @@ func SeedInput(eng store.Store, project string, cfg config.Config, count int, lo
 		if o.Type != store.SessionSummaryType {
 			continue
 		}
-		if lowValueSummary(o) {
+		if !force && lowValueSummary(o) {
 			skipped++
 			continue
 		}
@@ -380,14 +390,28 @@ func SeedInput(eng store.Store, project string, cfg config.Config, count int, lo
 			continue
 		}
 		entry := fmt.Sprintf("\n--- session summary %d (%s) ---\n%s\n", n+1, dateOf(o), o.Content)
-		if utf8.RuneCountInString(b.String())+utf8.RuneCountInString(entry) > budget {
-			continue // over budget: this and every older summary are left out
+		if used := utf8.RuneCountInString(b.String()); used+utf8.RuneCountInString(entry) > budget {
+			if !force || n > 0 {
+				continue // over budget: this and every older summary are left out
+			}
+			if budget-used <= 0 {
+				return "", fmt.Errorf("llm.max_input_tokens (%d) leaves no room for a summary after the prompt and current brief", cfg.MaxInputTokens)
+			}
+			// Not cut here: a cut before redaction could split a secret and miss its rule.
+			// llm.ChatComplete trims the end to llm.max_input_tokens after redaction.
+			fmt.Fprintln(logw, "recallmem: newest summary is over llm.max_input_tokens; the LLM call trims it after redaction")
 		}
 		n++
 		b.WriteString(entry)
 	}
 	if n == 0 {
-		return "", fmt.Errorf("no session summaries for project %s fit in llm.max_input_tokens", project)
+		switch {
+		case total+skipped == 0:
+			return "", fmt.Errorf("%w %s; run `recallmem starter`, or use --force", errNoSummaries, project)
+		case total == 0:
+			return "", fmt.Errorf("all %d session summaries for project %s were skipped as low value (agentmemory or \"User asks\"); use --force to include them", skipped, project)
+		}
+		return "", fmt.Errorf("no session summaries for project %s fit in llm.max_input_tokens; use --force to trim the newest one to fit", project)
 	}
 	msg := fmt.Sprintf("recallmem: brief seed used %d session summaries", n)
 	if n < total && n < count {
@@ -403,8 +427,13 @@ func CmdBrief(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cwd := fs.String("cwd", "", "directory whose project to use (default: current directory)")
 	seed := fs.Bool("seed", false, "build a brief from the last session summaries and save it")
+	force := fs.Bool("force", false, "with --seed: use low-value summaries, trim an oversized newest one to fit, or fall back to the starter")
 	count := fs.Int("count", 0, "with --seed: how many session summaries to read (default brief.seed_count)")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *force && !*seed {
+		fmt.Fprintln(stderr, "recallmem brief: --force only works with --seed")
 		return 2
 	}
 	if *cwd == "" {
@@ -463,7 +492,7 @@ func CmdBrief(args []string, stdout, stderr io.Writer) int {
 	if *count == 0 {
 		*count = cfg.BriefSeedCount
 	}
-	b, err := seedBrief(ctx, cfg, eng, project, *cwd, *count, stderr)
+	b, err := seedBrief(ctx, cfg, eng, project, *cwd, *count, *force, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "recallmem brief --seed:", err)
 		return 1

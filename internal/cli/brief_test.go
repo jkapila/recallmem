@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jkapila/recallmem/internal/brief"
 	"github.com/jkapila/recallmem/internal/config"
@@ -551,5 +552,134 @@ func TestStoredBriefFullInjectedBriefTrimmed(t *testing.T) {
 	body := text[len("## Project brief\n"):strings.Index(text, "\n\n(dropped: ")]
 	if len(body) > config.DefaultConfig().Inject.BriefBytes || !strings.HasSuffix(body, "w") {
 		t.Fatalf("injected brief is %d bytes, cut mid-bullet or over brief_bytes", len(body))
+	}
+}
+
+func runSeed(args ...string) (int, string, string) {
+	var out, errOut bytes.Buffer
+	code := Run(append([]string{"brief", "--seed", "--cwd", "/work/demo"}, args...), strings.NewReader(""), &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func summaryObs(title, session, content string) map[string]any {
+	return map[string]any{"type": store.SessionSummaryType, "title": title, "session_id": session, "content": content}
+}
+
+func TestBriefSeedThreeDistinctErrors(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	isolateEnv(t, srv.URL, srv.URL)
+	if code, _, e := runSeed(); code != 1 || !strings.Contains(e, "no session summaries for project demo;") || !strings.Contains(e, "recallmem starter") || strings.Contains(e, "max_input_tokens") {
+		t.Fatalf("no summaries: code %d, %q", code, e)
+	}
+	fake.recent = []map[string]any{summaryObs("Session summary: User asks x", "s1", "A"), summaryObs("Session summary", "agentmemory-1", "B")}
+	if code, _, e := runSeed(); code != 1 || !strings.Contains(e, "all 2 session summaries") || !strings.Contains(e, "--force") {
+		t.Fatalf("all skipped: code %d, %q", code, e)
+	}
+	fake.recent = []map[string]any{summaryObs("Session summary", "s1", strings.Repeat("x", 3000))}
+	appendConfig(t, "max_input_tokens = 500\n")
+	if code, _, e := runSeed(); code != 1 || !strings.Contains(e, "fit in llm.max_input_tokens") || !strings.Contains(e, "--force") {
+		t.Fatalf("none fit: code %d, %q", code, e)
+	}
+	if len(fake.briefBodies) != 0 {
+		t.Fatalf("LLM called %d times on error paths", len(fake.briefBodies))
+	}
+}
+
+func TestBriefSeedForceUsesLowValue(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.recent = []map[string]any{summaryObs("Session summary: User asks x", "s1", "## Goal\nLOW-ONE\n"), summaryObs("Session summary", "agentmemory-1", "## Goal\nLOW-TWO\n")}
+	isolateEnv(t, srv.URL, srv.URL)
+	if code, _, e := runSeed("--force"); code != 0 {
+		t.Fatalf("code %d: %s", code, e)
+	}
+	in := userContent(t, fake.briefBodies[0])
+	if !strings.Contains(in, "LOW-ONE") || !strings.Contains(in, "LOW-TWO") || strings.Index(in, "LOW-ONE") > strings.Index(in, "LOW-TWO") {
+		t.Fatalf("low-value summaries not used newest first:\n%s", in)
+	}
+}
+
+func TestBriefSeedForceCutsOversizedWithinCap(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	// Contiguous keys, so the cap falls inside one whatever the prompt length; a cut before
+	// redaction would leave a fragment too short for the rule to match.
+	var secrets []string
+	var content strings.Builder
+	content.WriteString(strings.Repeat("é", 300))
+	for i := 0; i < 300; i++ {
+		k := fmt.Sprintf("sk-or-%03dAbCdEfGhIjKlMnOpQrStUvWxYz0123456789", i)
+		secrets = append(secrets, k)
+		content.WriteString(" " + k)
+	}
+	fake.recent = []map[string]any{summaryObs("Session summary", "s1", content.String())}
+	isolateEnv(t, srv.URL, srv.URL)
+	// 12 caps, 4 runes apart, put the old cut at every offset of a key (period 48).
+	for i := 0; i < 12; i++ {
+		tokens := 1500 + i
+		appendConfig(t, fmt.Sprintf("max_input_tokens = %d\n", tokens))
+		fake.briefBodies = nil
+		if code, _, e := runSeed("--force"); code != 0 {
+			t.Fatalf("code %d: %s", code, e)
+		}
+		in := userContent(t, fake.briefBodies[0])
+		if !strings.Contains(in, "[REDACTED:openrouter-key]") || strings.Contains(in, "sk-or-299") {
+			t.Fatalf("expected redacted keys and a trimmed tail:\n%.300s", in)
+		}
+		for _, k := range secrets {
+			if strings.Contains(in, k[:10]) {
+				i0 := strings.Index(in, k[:10])
+				t.Fatalf("cap %d: part of a secret reached the LLM request: %q in %q", tokens, k[:10], in[max(i0-60, 0):min(i0+80, len(in))])
+			}
+		}
+		if got := utf8.RuneCountInString(in) + utf8.RuneCountInString(systemContent(t, fake.briefBodies[0])); got > tokens*4 {
+			t.Fatalf("sent %d runes, over the cap %d", got, tokens*4)
+		}
+	}
+	// A cap smaller than the prompt itself is a clear error, with no request.
+	fake.briefBodies = nil
+	appendConfig(t, "max_input_tokens = 10\n")
+	if code, _, e := runSeed("--force"); code != 1 || !strings.Contains(e, "leaves no room") || len(fake.briefBodies) != 0 {
+		t.Fatalf("tiny cap: code %d, %q", code, e)
+	}
+}
+
+func TestBriefSeedForceNoSummariesFallsBackToStarter(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	isolateEnv(t, srv.URL, srv.URL)
+	dir := writeDocs(t, map[string]string{"README.md": "# Demo\nSTARTER-DOC\n"})
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"brief", "--seed", "--force", "--cwd", dir}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("code %d: %s", code, errOut.String())
+	}
+	if len(fake.briefBodies) != 1 || !strings.Contains(userContent(t, fake.briefBodies[0]), "STARTER-DOC") {
+		t.Fatalf("starter input not sent: %d calls", len(fake.briefBodies))
+	}
+	if !strings.Contains(out.String(), "## Overall goal") {
+		t.Fatalf("saved brief not printed: %q", out.String())
+	}
+}
+
+func TestBriefForceWithoutSeedIsUsageError(t *testing.T) {
+	_, srv := newFakeServers(t, "")
+	isolateEnv(t, srv.URL, srv.URL)
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"brief", "--force", "--cwd", "/work/demo"}, strings.NewReader(""), &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "--force only works with --seed") {
+		t.Fatalf("code %d: %q", code, errOut.String())
+	}
+}
+
+func TestBriefSeedForceDoesNotBypassConsent(t *testing.T) {
+	fake, srv := newFakeServers(t, "")
+	fake.recent = []map[string]any{summaryObs("Session summary", "s1", "## Goal\nx\n")}
+	old := http.DefaultClient.Transport
+	http.DefaultClient.Transport = remoteTransport{target: srv.URL}
+	t.Cleanup(func() { http.DefaultClient.Transport = old })
+	isolateEnv(t, remoteHost, srv.URL)
+	if code, _, e := runSeed("--force"); code != 1 || !strings.Contains(e, "not in privacy.remote_projects") {
+		t.Fatalf("code %d: %q", code, e)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.llmCalls != 0 {
+		t.Fatalf("LLM requests = %d, want 0", fake.llmCalls)
 	}
 }

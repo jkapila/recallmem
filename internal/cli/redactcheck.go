@@ -53,7 +53,7 @@ func cmdRedactCheck(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		cfg := inject.LoadConfigOrDefault(stderr, "recallmem redact-check")
-		if text, err = brief.SeedInput(eng, project, cfg, cfg.BriefSeedCount, io.Discard); err != nil {
+		if text, err = brief.SeedInput(eng, project, cfg, cfg.BriefSeedCount, false, io.Discard); err != nil {
 			fmt.Fprintln(stderr, "recallmem redact-check:", err)
 			return 1
 		}
