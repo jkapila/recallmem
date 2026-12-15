@@ -5,7 +5,7 @@ Snapshot for any agent (Claude, Codex, Antigravity) picking up this repo. Update
 ## Current state
 
 - Go, standard library only, one binary (`cmd/recallmem` plus `internal/` packages; layout in AGENTS.md).
-- Local commits on `main`; the user pushes. The current version is v0.1.7, tagged locally and not pushed; v0.1.2 is the last tag confirmed pushed.
+- Local commits on `main`; the user pushes. The current version is v0.1.7, tagged locally and not pushed; v0.1.6 is the last tag on origin (checked 2026-12-15).
 - Install after changes: `go build -o ~/.local/bin/recallmem ./cmd/recallmem` from the repo root. Never build `.`: the root is now a library package, so `go build -o ... .` exits 0 and writes an archive over the binary, which breaks every hook.
 - The skill is installed with the skills.sh CLI (`npx skills add ... -s recallmem`); the rules block comes from `recallmem instructions`, which no longer copies the skill (uninstall removes old managed copies); doctor shows "unverified (sandboxed?)" when engram refuses the connection.
 - Tests: 194 top-level, all pass. Run `go test ./...` outside the Codex sandbox (httptest is blocked there).
