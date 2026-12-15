@@ -232,6 +232,7 @@ func TestDoctorListsUndecidedAndDenied(t *testing.T) {
 	var buf bytes.Buffer
 	r := &doctorReport{out: &buf}
 	checkFirstRun(r)
+	r.render(true)
 	got := buf.String()
 	if !strings.Contains(got, "! projects: waiting was asked on 2026-12-04 and is undecided") {
 		t.Fatalf("undecided project not listed:\n%s", got)
@@ -239,7 +240,7 @@ func TestDoctorListsUndecidedAndDenied(t *testing.T) {
 	if !strings.Contains(got, "✓ projects: refused is denied") {
 		t.Fatalf("denied project not listed:\n%s", got)
 	}
-	if strings.Contains(got, "yes") || r.failed {
+	if strings.Contains(got, "yes") || r.failed() {
 		t.Fatalf("allowed project listed, or doctor failed:\n%s", got)
 	}
 }

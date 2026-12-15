@@ -14,6 +14,7 @@ import (
 
 	"github.com/jkapila/recallmem/internal/agents"
 	"github.com/jkapila/recallmem/internal/brief"
+	"github.com/jkapila/recallmem/internal/color"
 	"github.com/jkapila/recallmem/internal/config"
 	"github.com/jkapila/recallmem/internal/memory"
 	"github.com/jkapila/recallmem/internal/state"
@@ -618,14 +619,11 @@ func claudeNotice(obs []store.Observation, out string, unsaved int) string {
 		handoff, goal, _ := SummarySections(o.Content)
 		formatLabel := func(text, code string) string {
 			padding := strings.Repeat(" ", 13-len(text))
-			if colors {
-				return code + text + "\x1b[0m" + padding
-			}
-			return text + padding
+			return color.Paint(colors, code, text) + padding
 		}
 		for _, item := range []struct{ label, value, color string }{
-			{"Resume", handoffLine(handoff, "Resume with"), "\x1b[35m"},
-			{"Check first", handoffLine(handoff, "Check first"), "\x1b[33m"},
+			{"Resume", handoffLine(handoff, "Resume with"), color.Magenta},
+			{"Check first", handoffLine(handoff, "Check first"), color.Yellow},
 		} {
 			if item.value != "" {
 				details = append(details, "  "+formatLabel(item.label+":", item.color)+CutRunes(item.value, claudeResumeRunes))
@@ -633,7 +631,7 @@ func claudeNotice(obs []store.Observation, out string, unsaved int) string {
 		}
 		goal = strings.TrimSpace(strings.SplitN(goal, "\n", 2)[0])
 		if goal != "" {
-			details = append(details, "  "+formatLabel("Goal:", "\x1b[32m")+CutRunes(goal, claudeGoalRunes))
+			details = append(details, "  "+formatLabel("Goal:", color.Green)+CutRunes(goal, claudeGoalRunes))
 		}
 	}
 	if unsaved > 0 {
@@ -643,9 +641,7 @@ func claudeNotice(obs []store.Observation, out string, unsaved int) string {
 		return fmt.Sprintf("RecallMem: %.1f KB of project memory loaded", float64(len(out))/1024)
 	}
 	header := "RecallMem · " + strings.Join(parts, " · ")
-	if colors {
-		header = "\x1b[1mRecallMem\x1b[0m" + strings.TrimPrefix(header, "RecallMem")
-	}
+	header = color.Paint(colors, color.Bold, "RecallMem") + strings.TrimPrefix(header, "RecallMem")
 	lines := []string{header}
 	if len(details) > 0 {
 		lines = append(lines, "")

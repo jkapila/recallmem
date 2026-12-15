@@ -211,10 +211,8 @@ func TestInitInstallsInstructionsUnlessSkipped(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".claude", "skills")); err == nil {
 		t.Error("init created a skills folder")
 	}
-	if !strings.Contains(out, "! instructions claude: block installed in") || !strings.Contains(out, "skill missing (npx skills add") {
+	// init prints the short doctor: claude has the block but no skill; the others have neither.
+	if !strings.Contains(out, "! Skill missing: claude") || !strings.Contains(out, "! Instructions incomplete: codex") || !strings.Contains(out, "recallmem doctor --full") {
 		t.Errorf("doctor line missing:\n%s", out)
-	}
-	if !strings.Contains(out, "! instructions codex: block missing") {
-		t.Errorf("doctor codex line missing:\n%s", out)
 	}
 }

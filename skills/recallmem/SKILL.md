@@ -53,7 +53,7 @@ recallmem init --agent codex
 recallmem doctor
 ```
 
-`init` leaves an existing config unchanged. Use `recallmem doctor --no-llm` to diagnose without contacting the model. Doctor uses `✓` for a passed check, `!` for a warning and `✗` for a failure.
+`init` leaves an existing config unchanged. Use `recallmem doctor --no-llm` to diagnose without contacting the model. Doctor prints a short summary by default; read the details of each check with `recallmem doctor --full`. Doctor uses `✓` for a passed check, `!` for a warning and `✗` for a failure.
 
 | Doctor line/problem | Action |
 |---|---|

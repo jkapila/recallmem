@@ -85,24 +85,71 @@ func listAGConversations(dbPath string) ([]agConversation, error) {
 // agTimeLayout matches Antigravity's timestamps, such as "2026-12-03 18:15:53.249430248+00:00".
 const agTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 
-// agWorkspaceMatch reports whether a conversation's workspace_uris (a JSON array of
-// file:// URIs) includes dir.
-func agWorkspaceMatch(uris, dir string) bool {
-	var list []string
+// agFolders is the folders of a conversation's workspace_uris (a JSON array of file:// URIs).
+func agFolders(uris string) []string {
+	var list, dirs []string
 	if json.Unmarshal([]byte(uris), &list) != nil {
-		return false
+		return nil
 	}
-	want := filepath.Clean(dir)
 	for _, u := range list {
-		pu, err := url.Parse(u)
-		if err != nil || pu.Scheme != "file" {
-			continue
+		if pu, err := url.Parse(u); err == nil && pu.Scheme == "file" {
+			dirs = append(dirs, pu.Path)
 		}
-		if filepath.Clean(pu.Path) == want {
+	}
+	return dirs
+}
+
+// agWorkspaceMatch reports whether a conversation's workspace_uris includes dir.
+func agWorkspaceMatch(uris, dir string) bool {
+	want := filepath.Clean(dir)
+	for _, d := range agFolders(uris) {
+		if filepath.Clean(d) == want {
 			return true
 		}
 	}
 	return false
+}
+
+// AntigravitySession is one top-level Antigravity conversation: id, last change, size
+// of its database file (0 if missing) and workspace folders.
+type AntigravitySession struct {
+	ID      string
+	Mod     time.Time
+	Size    int64
+	Folders []string
+}
+
+// AntigravitySessions lists every top-level conversation, read-only with the sqlite3 CLI.
+// No Antigravity data on this machine gives nil and no error; a missing sqlite3 or a
+// failed read is an error, so the caller never mistakes it for "none".
+func AntigravitySessions() ([]AntigravitySession, error) {
+	root, err := transcripts.AntigravityDir()
+	if err != nil {
+		return nil, err
+	}
+	dbPath := filepath.Join(root, "conversation_summaries.db")
+	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	convs, err := listAGConversations(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	var out []AntigravitySession
+	for _, c := range convs {
+		if c.Parent != "" {
+			continue // a sub-agent's conversation is not a session of its own
+		}
+		s := AntigravitySession{ID: c.ID, Folders: agFolders(c.Workspaces)}
+		if fi, err := os.Stat(filepath.Join(root, "conversations", c.ID+".db")); err == nil {
+			s.Size, s.Mod = fi.Size(), fi.ModTime()
+		}
+		if t, err := time.Parse(agTimeLayout, c.LastModified); err == nil && t.Year() > 1 {
+			s.Mod = t
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // LoadWatermarks reads the per-folder sweep cut-offs. A missing file is empty.

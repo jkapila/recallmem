@@ -84,10 +84,10 @@ See [config.example.toml](config.example.toml) for the available settings and de
 
 ## Troubleshooting
 
-- Run `recallmem doctor`. `✓` means the check passed, `!` is a warning, and `✗` is a failure. `recallmem doctor --no-llm` skips the model request.
+- Run `recallmem doctor`. `✓` means the check passed, `!` is a warning, and `✗` is a failure. `recallmem doctor --no-llm` skips the model request, and `recallmem doctor --full` shows every check. `recallmem sessions` lists the agent sessions for a folder and whether RecallMem saved them.
 - Check `~/.local/state/recallmem/summarize.log` (or the XDG state directory) for summary, privacy-skip, starter and retry details. Secret values are not logged.
 - If a summary failed, use `recallmem retry --dry-run`, then `recallmem retry`. A remote privacy skip is not a failed session; allow the project only after your approval.
-- `recallmem show` previews current memory; it may differ from what was injected earlier. Doctor checks engram, project, config, key, model, privacy, hooks and recent runs.
+- `recallmem show` previews current memory; it may differ from what was injected earlier. Doctor checks engram, project, config, key, model, privacy, hooks and recent runs (`--full` for every check).
 
 ## Uninstall and revert
 

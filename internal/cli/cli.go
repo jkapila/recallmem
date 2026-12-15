@@ -16,13 +16,14 @@ const usage = `RecallMem: project memory for coding agents, summarized from your
 
 Daily
   status       project, last summary, unsaved sessions
+  sessions     agent sessions for a folder, saved or not
   show         print what an agent gets at session start
   save         save a fact, decision, user or handoff item
   forget       retire a memory item (kept as history)
   memory       print or edit the memory file (--edit, --user)
 Setup
   init         config, hooks, rules block, doctor
-  doctor       check config, engram, LLM, privacy, hooks
+  doctor       check config, engram, LLM, privacy, hooks (--full: all)
   instructions rules block and skill per agent
   hooks        install or remove agent hooks
   allow, deny  let a project use a remote LLM, or refuse it
@@ -70,6 +71,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return brief.CmdBrief(args[1:], stdout, stderr)
 	case "status":
 		return cmdStatus(args[1:], stdout, stderr)
+	case "sessions":
+		return cmdSessions(args[1:], stdout, stderr)
 	case "doctor":
 		return cmdDoctor(args[1:], stdout, stderr)
 	case "redact-check":

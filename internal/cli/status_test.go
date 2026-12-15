@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jkapila/recallmem/internal/summarize"
 )
@@ -44,7 +45,7 @@ func TestStatusCountsUnsavedSessions(t *testing.T) {
 		"last summary:  ",
 		"brief:         0 bytes (local)",
 		"not saved:     2 waiting for consent, 1 failed (all projects: 2, 3)",
-		"catch-up:      last run 2026-12-08T10:00:00Z, 4 sessions caught in all",
+		"catch-up:      last run " + time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC).Local().Format(time.DateTime) + ", 4 sessions caught in all",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status output lacks %q:\n%s", want, out.String())

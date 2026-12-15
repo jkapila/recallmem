@@ -9,13 +9,14 @@ It is one Go binary, built with the standard library only.
 The program is cmd/recallmem/main.go; the code is in internal/ packages. The root package
 (embed.go) only embeds config.example.toml and extensions/, because go:embed cannot reach a parent directory.
 
-- internal/cli: subcommand dispatch (cli.go); init.go, doctor.go, allow.go (allow and deny), redactcheck.go.
+- internal/cli: subcommand dispatch (cli.go); init.go, doctor.go, sessions.go, allow.go (allow and deny), redactcheck.go.
+- internal/color: ANSI codes and the rule for when CLI output may use them.
 - internal/summarize: summarize.go reads sessions and applies privacy; checkpoint.go handles rolling summaries; retry.go tracks failed runs; sweep.go finds finished Antigravity conversations using the sqlite3 CLI in read-only mode.
 - internal/inject: inject.go builds session-start context, implements show, and writes last-inject snapshots; gitline.go adds the local "Repo now" git block; firstrun.go writes the new-project block.
 - internal/brief: brief.go merges and seeds project briefs; fade.go ages memory; starter.go builds the first brief from repo docs.
 - internal/llm: llm.go calls the model; sections.go validates reply headings.
 - internal/redact: masks secrets and PII.
-- internal/transcripts: reads Claude/Codex (transcript.go), Antigravity and omp/pi session files; strips private spans.
+- internal/transcripts: reads Claude/Codex (transcript.go), Antigravity and omp/pi session files; strips private spans; history.go picks the exact-folder sessions sent to a remote LLM, sessions_all.go lists every session for `sessions` (never use it to pick text to send).
 - internal/hooks: hooks.go, antigravity.go, extension.go install integrations.
 - internal/agents: agent names and hook input decoding.
 - internal/store: the Store interface and its only implementation, engram over HTTP.

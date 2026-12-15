@@ -46,7 +46,7 @@ recallmem doctor                         # re-check any time
 ```
 
 `init` writes `~/.config/recallmem/config.toml` from the defaults only when it is missing (an existing file is never
-touched), installs the hooks for each `--agent` (claude, codex; repeat the flag for both), runs `doctor --no-llm`, and with
+touched), installs the hooks for each `--agent` (claude, codex; repeat the flag for both), runs the short `doctor --no-llm`, and with
 `--seed N` builds the brief for the current folder's project from its last N session summaries. `--dry-run` prints each
 step and writes nothing.
 
@@ -383,7 +383,8 @@ with no checkpoints is summarized from its whole transcript, as before. `done.js
 | `recallmem summarize --agent claude\|codex` | Reads hook JSON on stdin, starts `summarize-run` detached, returns at once. |
 | `recallmem summarize-run ...` | Summarizes one session, saves it to engram, and updates the project brief. Normally run by `summarize`. Logs to `~/.local/state/recallmem/summarize.log`. |
 | `recallmem brief [--cwd DIR] [--seed [--count N] [--force]]` | Prints the project brief (with its seen markers). `--seed` builds and saves a brief from the last `brief.seed_count` (default 20) session summaries, or N with `--count` (one LLM call). `--force` uses low-value summaries, trims an oversized newest one to fit, or falls back to the starter. |
-| `recallmem doctor [--cwd DIR] [--no-llm]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. One line per check; exits 1 if a check fails. `--no-llm` skips the LLM request. |
+| `recallmem doctor [--cwd DIR] [--no-llm] [--full]` | Checks the setup: config, engram, project, API key, the LLM endpoint, privacy, hooks and recent runs. The default output is short: one green row per group for the checks that passed, then each failure and each warning that needs action, with the fix; `--full` prints every check under group headings. Exits 1 if a check fails, in both modes. `--no-llm` skips the LLM request. |
+| `recallmem sessions [--cwd DIR] [--all] [--limit N]` | Lists the sessions of claude, codex (also archived), omp, pi and antigravity for a folder (default: the current one), newest first, with date, size, session id and what is known about it. States: `saved` (engram has a `session_summary` row for it, read with a local GET of the project's newest 200 rows; a `:resume:N` suffix is ignored; or done with a checkpoint summary), `processed` (in `done.json` only: saved but outside engram's newest 200 rows, or skipped as too short or without a transcript, or cleared with `retry --clear`; the file cannot tell which), `waiting for allow`, `failed (recallmem retry)`, `checkpointed` (a checkpoint summary, not finished), `not seen` (no record anywhere) and `unknown` (engram was unreachable, or the session is older than the rows engram returns, so "not seen" or "processed" cannot be told; a footnote says which). Codex subagent threads are not sessions: they are left out and shown as `+N subagent`. Also counts sessions started in a subfolder, in a parent folder up to the git root, or under another case or Windows spelling, and labels them. `--all` prints one row per folder with counts per agent. Antigravity needs the `sqlite3` CLI; if it cannot be read that is said, not shown as 0. Reads metadata only, never message text; sends nothing and writes no state. |
 | `recallmem instructions install\|uninstall\|status --agent claude\|codex\|antigravity\|omp\|pi [--dry-run]` | Adds, replaces or removes the marked block `<!-- recallmem:begin v1 ... recallmem:end -->` in the global rules file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`; omp and pi have none). Does not install the skill: that is `npx skills add jkapila/recallmem -g -s recallmem -a <claude-code|codex|antigravity|pi>` (omp: copy the SKILL.md by hand). `status` and `doctor` show the skill as "installed (skills CLI)" (a SKILL.md named recallmem, a file or link, in that agent's own skills folder; the lock file alone is not enough), "installed (old RecallMem copy...)" or "missing (...)"; `uninstall` also removes old managed copies. Refuses malformed markers, backs up to `<file>.recallmem.bak`, keeps CRLF, never touches a foreign skill. `init` runs it unless `--no-instructions`; `doctor` reports it. |
 | `recallmem hooks install\|uninstall\|status --agent claude\|codex [--dry-run]` | Adds, removes or shows RecallMem's `SessionStart`, `Stop` and `SessionEnd` hook entries in `~/.claude/settings.json` or `~/.codex/hooks.json`. See [Register the hooks](#register-the-hooks). |
 | `recallmem mcp` | Stdio MCP server (JSON-RPC, one message per line) with tools `rm_save {kind, key?, value, tags?, cwd?}`, `rm_forget {key, cwd?}` and `rm_status {cwd?}`: the same as `recallmem save`, `forget` and `status`, for the project of the server's working directory (or `cwd`). Register it by hand: Claude Code `claude mcp add -s user recallmem -- recallmem mcp`; Codex, in `~/.codex/config.toml`: `[mcp_servers.recallmem]` with `command = "recallmem"` and `args = ["mcp"]`. Nothing edits those configs for you. |
@@ -410,8 +411,10 @@ starts, so that session's own hooks do not recurse.
 ```
 
 
-`recallmem doctor [--cwd DIR] [--no-llm]` prints one line per check: `✓` ok, `!` warning, `✗` failure.
-It exits 1 if any check fails. The checks cover the config file, engram (`/health`), the project for the
+`recallmem doctor [--cwd DIR] [--no-llm] [--full]` shows `✓` ok, `!` warning, `✗` failure. By default it is short: a green row per
+group lists only the checks that passed, and every failure and every warning that needs action follows with its fix (repeated
+warnings are grouped). `--full` prints every check under its group heading. Colour is used only on a terminal, and not with
+`NO_COLOR` set or `TERM=dumb`. It exits 1 if any check fails, in both modes. The checks cover the config file, engram (`/health`), the project for the
 directory, the API key source, the LLM endpoint, the privacy rule for remote endpoints, the agents' hook
 files (read only) and the recent runs.
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jkapila/recallmem/internal/agents"
+	"github.com/jkapila/recallmem/internal/color"
 	"github.com/jkapila/recallmem/internal/config"
 	"github.com/jkapila/recallmem/internal/hooks"
 	"github.com/jkapila/recallmem/internal/llm"
@@ -26,21 +27,153 @@ import (
 	"github.com/jkapila/recallmem/internal/transcripts"
 )
 
-// doctorReport prints one line per check. A line starting with ✗ marks the run as failed.
+// doctorEntry is one check result. The report collects entries and prints them at the
+// end, as groups with a short summary or in full.
+type doctorEntry struct {
+	group   string
+	sym     string // ✓ ok, ! warning, ✗ failure
+	name    string // short name, listed in the group's green row when the check passed
+	text    string
+	details []string
+	info    bool   // purely informational: shown only with --full
+	issue   string // short headline for a warning; entries with the same group and issue share one row
+	item    string // what the issue is about (an agent, a project), listed after the headline
+	fix     string
+}
+
+// warn sets the short headline, the item and the fix shown for this entry in short mode.
+func (e *doctorEntry) warn(issue, item, fix string) *doctorEntry {
+	e.issue, e.item, e.fix = issue, item, fix
+	return e
+}
+
+// doctorGroups is the order of the groups in the output.
+var doctorGroups = []string{"Setup", "Hooks", "Instructions", "Projects", "Sessions", "Activity"}
+
 type doctorReport struct {
-	out    io.Writer
-	failed bool
+	out     io.Writer
+	entries []*doctorEntry
+	noLLM   bool
 }
 
-func (d *doctorReport) line(sym, text string) {
-	if sym == "✗" {
-		d.failed = true
+func (d *doctorReport) add(group, sym, name, text string) *doctorEntry {
+	e := &doctorEntry{group: group, sym: sym, name: name, text: text}
+	d.entries = append(d.entries, e)
+	return e
+}
+
+// raw adds an indented detail line under the last check.
+func (d *doctorReport) raw(text string) {
+	e := d.entries[len(d.entries)-1]
+	e.details = append(e.details, text)
+}
+
+func (d *doctorReport) failed() bool {
+	return slices.ContainsFunc(d.entries, func(e *doctorEntry) bool { return e.sym == "✗" })
+}
+
+// render prints the report: every check under its group heading with full, otherwise one
+// green row per group for the checks that passed, then one row per thing to look at.
+func (d *doctorReport) render(full bool) {
+	on := color.Enabled(d.out)
+	symColor := map[string]string{"✓": color.Green, "!": color.Yellow, "✗": color.Red}
+	sym := func(s string) string { return color.Paint(on, symColor[s], s) }
+	dim := func(s string) string { return color.Paint(on, color.Dim, s) }
+	fmt.Fprintln(d.out, color.Paint(on, color.Bold, "RecallMem doctor"))
+	if full {
+		for _, g := range doctorGroups {
+			first := true
+			for _, e := range d.entries {
+				if e.group != g {
+					continue
+				}
+				if first {
+					fmt.Fprintf(d.out, "\n%s\n", color.Paint(on, color.Bold, g))
+					first = false
+				}
+				fmt.Fprintf(d.out, "  %s %s\n", sym(e.sym), e.text)
+				for _, l := range e.details {
+					fmt.Fprintf(d.out, "      %s\n", dim(l))
+				}
+			}
+		}
+		return
 	}
-	fmt.Fprintf(d.out, "%s %s\n", sym, text)
+	// Short: a green row lists only the checks that really passed.
+	for _, g := range doctorGroups {
+		var names []string
+		for _, e := range d.entries {
+			// a name that also has a warning in the group is not listed as passed
+			if e.group == g && e.sym == "✓" && !e.info && !slices.ContainsFunc(d.entries, func(o *doctorEntry) bool {
+				return o.group == g && o.name == e.name && o.sym != "✓" && !o.info
+			}) {
+				names = append(names, e.name)
+			}
+		}
+		if len(names) > 0 {
+			fmt.Fprintf(d.out, "  %s %s %s\n", sym("✓"), color.Paint(on, color.Bold, fmt.Sprintf("%-12s", g)), strings.Join(names, ", "))
+		}
+	}
+	if d.noLLM {
+		fmt.Fprintf(d.out, "  %s\n", dim("· LLM not tested (--no-llm)"))
+	}
+	failed, things := 0, 0
+	done := map[*doctorEntry]bool{}
+	for _, g := range doctorGroups {
+		for _, e := range d.entries {
+			if e.group != g || e.sym == "✓" || e.info || done[e] {
+				continue
+			}
+			if e.sym == "✗" {
+				failed++
+			} else {
+				things++
+			}
+			if e.issue == "" {
+				done[e] = true
+				fmt.Fprintf(d.out, "  %s %s\n", sym(e.sym), e.text)
+				for _, l := range e.details {
+					fmt.Fprintf(d.out, "      %s\n", dim(l))
+				}
+				if e.fix != "" {
+					fmt.Fprintf(d.out, "      → %s\n", e.fix)
+				}
+				continue
+			}
+			var items []string // every entry with this headline
+			for _, o := range d.entries {
+				if o.group == g && o.sym == e.sym && o.issue == e.issue && !done[o] {
+					done[o] = true
+					if o.item != "" {
+						items = append(items, o.item)
+					}
+				}
+			}
+			head, list := e.issue, ""
+			switch {
+			case len(items) > 4:
+				head, list = fmt.Sprintf("%s (%d)", e.issue, len(items)), strings.Join(items[:4], ", ")+fmt.Sprintf(", +%d", len(items)-4)
+			case len(items) > 0:
+				head += ": " + strings.Join(items, ", ")
+			}
+			fmt.Fprintf(d.out, "  %s %s\n", sym(e.sym), head)
+			if list != "" {
+				fmt.Fprintf(d.out, "      %s\n", dim(list))
+			}
+			if e.fix != "" {
+				fmt.Fprintf(d.out, "      → %s\n", e.fix)
+			}
+		}
+	}
+	verdict := "Working."
+	if failed > 0 {
+		verdict = fmt.Sprintf("Not working: %d failed.", failed)
+	}
+	if things > 0 {
+		verdict += fmt.Sprintf(" %d %s to look at.", things, map[bool]string{true: "thing", false: "things"}[things == 1])
+	}
+	fmt.Fprintf(d.out, "%s   %s\n", verdict, dim("--full shows all checks"))
 }
-
-// raw prints an indented detail line under the check above it.
-func (d *doctorReport) raw(text string) { fmt.Fprintf(d.out, "    %s\n", text) }
 
 // cmdDoctor checks the setup and reports each problem on its own line. It reads
 // config and hook files and makes GET requests to engram. It sends one request
@@ -50,6 +183,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cwd := fs.String("cwd", "", "directory whose project to check (default: current directory)")
 	noLLM := fs.Bool("no-llm", false, "skip the request to the LLM endpoint")
+	full := fs.Bool("full", false, "show every check, with its details")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -61,24 +195,24 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 		*cwd = wd
 	}
-	r := &doctorReport{out: stdout}
+	r := &doctorReport{out: stdout, noLLM: *noLLM}
 
 	cfg := checkConfig(r)
 	eng := store.NewEngram(3 * time.Second)
 	sandboxed := checkEngram(r, eng)
 	project, source, perr := eng.ProjectInfo(*cwd)
 	if perr != nil {
-		r.line("✗", "project: "+perr.Error())
+		r.add("Setup", "✗", "project", "project: "+perr.Error())
 	} else {
-		r.line("✓", fmt.Sprintf("project: %s (source %s) for %s", project, source, *cwd))
+		r.add("Setup", "✓", "project", fmt.Sprintf("project: %s (source %s) for %s", project, source, *cwd))
 		// Inject lists the project's observations; if that fails it prints nothing for this folder.
 		if _, err := eng.RecentObservations(project, 1); err != nil {
-			r.line("✗", "inject: prints nothing for "+*cwd+": "+err.Error())
+			r.add("Setup", "✗", "inject", "inject: prints nothing for "+*cwd+": "+err.Error())
 		}
 	}
 	checkKey(r, cfg)
 	if *noLLM {
-		r.line("!", "router: skipped (--no-llm)")
+		r.add("Setup", "!", "LLM", "router: skipped (--no-llm)").info = true
 	} else {
 		checkRouter(r, cfg, stderr)
 	}
@@ -90,7 +224,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	checkFirstRun(r)
 	checkRuns(r)
 
-	if r.failed {
+	r.render(*full)
+	if r.failed() {
 		return 1
 	}
 	return 0
@@ -102,25 +237,25 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 func checkConfig(r *doctorReport) config.Config {
 	path, err := config.ConfigPath()
 	if err != nil {
-		r.line("✗", "config: "+err.Error())
+		r.add("Setup", "✗", "config", "config: "+err.Error())
 		return config.DefaultConfig()
 	}
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		r.line("✗", "config: "+err.Error())
+		r.add("Setup", "✗", "config", "config: "+err.Error())
 		return cfg
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		r.line("✓", fmt.Sprintf("config: no file at %s, using defaults: base_url %s, model %s", path, cfg.BaseURL, cfg.Model))
+		r.add("Setup", "✓", "config", fmt.Sprintf("config: no file at %s, using defaults: base_url %s, model %s", path, cfg.BaseURL, cfg.Model))
 	} else {
 		fb := ""
 		if len(cfg.FallbackModels) > 0 {
 			fb = ", fallback models " + strings.Join(cfg.FallbackModels, ", ")
 		}
-		r.line("✓", fmt.Sprintf("config: %s parses; base_url %s, model %s%s", path, cfg.BaseURL, cfg.Model, fb))
+		r.add("Setup", "✓", "config", fmt.Sprintf("config: %s parses; base_url %s, model %s%s", path, cfg.BaseURL, cfg.Model, fb))
 	}
 	for _, w := range config.ConfigWarnings(cfg) {
-		r.line("!", "config: "+w)
+		r.add("Setup", "!", "config", "config: "+w)
 	}
 	return cfg
 }
@@ -140,14 +275,14 @@ func checkEngram(r *doctorReport, eng *store.Engram) bool {
 		if isConnRefused(err) {
 			msg += " (if this agent runs commands in a sandbox, localhost may be blocked; run doctor from a normal terminal)"
 		}
-		r.line("✗", msg)
+		r.add("Setup", "✗", "engram", msg)
 		if isConnRefused(err) {
-			r.line("!", "this shell looks sandboxed (engram refused); agent config files may be hidden here, so missing hooks/rules below are unverified. Run doctor from a normal terminal.")
+			r.add("Setup", "!", "sandbox", "this shell looks sandboxed (engram refused); agent config files may be hidden here, so missing hooks/rules below are unverified. Run doctor from a normal terminal.")
 			return true
 		}
 		return false
 	}
-	r.line("✓", fmt.Sprintf("engram: %s healthy, version %s", eng.Base, health.Version))
+	r.add("Setup", "✓", "engram", fmt.Sprintf("engram: %s healthy, version %s", eng.Base, health.Version))
 	return false
 }
 
@@ -155,18 +290,18 @@ func checkEngram(r *doctorReport, eng *store.Engram) bool {
 func checkKey(r *doctorReport, cfg config.Config) {
 	switch {
 	case cfg.APIKeyEnv != "" && os.Getenv(cfg.APIKeyEnv) != "":
-		r.line("✓", "api key: from env "+cfg.APIKeyEnv)
+		r.add("Setup", "✓", "API key", "api key: from env "+cfg.APIKeyEnv)
 	case cfg.APIKey != "":
-		r.line("✓", "api key: api_key in the config file")
+		r.add("Setup", "✓", "API key", "api key: api_key in the config file")
 		if msg := config.KeyFileWarning(cfg); msg != "" {
-			r.line("!", "api key: "+msg)
+			r.add("Setup", "!", "API key", "api key: "+msg)
 		}
 	case cfg.IsLocal():
-		r.line("✓", "api key: none needed for a local endpoint")
+		r.add("Setup", "✓", "API key", "api key: none needed for a local endpoint")
 	case cfg.APIKeyEnv != "":
-		r.line("✗", "api key: env "+cfg.APIKeyEnv+" is not set and there is no api_key in the config file")
+		r.add("Setup", "✗", "API key", "api key: env "+cfg.APIKeyEnv+" is not set and there is no api_key in the config file")
 	default:
-		r.line("!", "api key: none configured for a remote endpoint")
+		r.add("Setup", "!", "API key", "api key: none configured for a remote endpoint")
 	}
 }
 
@@ -186,17 +321,17 @@ func checkRouter(r *doctorReport, cfg config.Config, logw io.Writer) {
 		if cfg.IsLocal() {
 			msg = fmt.Sprintf("router: nothing answered at %s; is the local model server running? (%v)", cfg.BaseURL, err)
 		}
-		r.line("✗", msg)
+		r.add("Setup", "✗", "LLM", msg)
 		return
 	}
 	if status != 200 {
 		detail := llm.HttpStatusError(cfg, status, data).Error()
-		r.line("✗", fmt.Sprintf("router: model %s, HTTP %d in %d ms: %s", cfg.Model, status, ms, textcut.Truncate(strings.Join(strings.Fields(detail), " "), 200)))
+		r.add("Setup", "✗", "LLM", fmt.Sprintf("router: model %s, HTTP %d in %d ms: %s", cfg.Model, status, ms, textcut.Truncate(strings.Join(strings.Fields(detail), " "), 200)))
 		return
 	}
 	reply, err := llm.ParseReply(data)
 	if err != nil {
-		r.line("✗", fmt.Sprintf("router: model %s, HTTP 200 but the reply is not JSON: %v", cfg.Model, err))
+		r.add("Setup", "✗", "LLM", fmt.Sprintf("router: model %s, HTTP 200 but the reply is not JSON: %v", cfg.Model, err))
 		return
 	}
 	if reply.Text == "" {
@@ -204,24 +339,40 @@ func checkRouter(r *doctorReport, cfg config.Config, logw io.Writer) {
 		if fr == "" {
 			fr = "unknown"
 		}
-		r.line("✗", fmt.Sprintf("router: model %s, HTTP 200 but empty reply (finish_reason=%s)", cfg.Model, fr))
+		r.add("Setup", "✗", "LLM", fmt.Sprintf("router: model %s, HTTP 200 but empty reply (finish_reason=%s)", cfg.Model, fr))
 		return
 	}
-	r.line("✓", fmt.Sprintf("router: model %s, HTTP 200 in %d ms", cfg.Model, ms))
+	r.add("Setup", "✓", "LLM", fmt.Sprintf("router: model %s, HTTP 200 in %d ms", cfg.Model, ms))
 }
 
 // checkPrivacy says whether transcripts can leave the machine, and for which projects.
 func checkPrivacy(r *doctorReport, cfg config.Config, project, cwd string, projectKnown bool) {
 	switch {
 	case cfg.IsLocal():
-		r.line("✓", "privacy: local endpoint, transcripts stay on this machine")
+		r.add("Setup", "✓", "privacy", "privacy: local endpoint, transcripts stay on this machine")
 	case !projectKnown:
-		r.line("!", "privacy: remote endpoint, but the project is unknown, so privacy.remote_projects cannot be checked")
+		r.add("Setup", "!", "privacy", "privacy: remote endpoint, but the project is unknown, so privacy.remote_projects cannot be checked")
 	case state.RemoteAllowed(cfg, project, cwd):
-		r.line("✓", fmt.Sprintf("privacy: remote endpoint, project %s is in privacy.remote_projects", project))
+		r.add("Setup", "✓", "privacy", fmt.Sprintf("privacy: remote endpoint, project %s is in privacy.remote_projects", project))
 	default:
-		r.line("✗", fmt.Sprintf("privacy: remote endpoint, project %s is not in privacy.remote_projects; summaries for this project will be skipped", project))
+		r.add("Setup", "✗", "privacy", fmt.Sprintf("privacy: remote endpoint, project %s is not in privacy.remote_projects; summaries for this project will be skipped", project))
 	}
+}
+
+// notInstalledIssue is the short headline for a missing file: unverified in a sandbox, where it may just be hidden.
+func notInstalledIssue(what, word string, sandboxed bool) string {
+	if sandboxed {
+		return what + " unverified (sandbox)"
+	}
+	return what + " " + word
+}
+
+// installFix is the fix for a missing hook: in a sandbox the file may just be hidden.
+func installFix(sandboxed bool) string {
+	if sandboxed {
+		return "run recallmem doctor from a normal terminal"
+	}
+	return "recallmem hooks install --agent NAME"
 }
 
 // notInstalled is the word for a hook file that does not exist: in a sandbox it may just be hidden.
@@ -242,20 +393,20 @@ func checkHooks(r *doctorReport, sandboxed bool) {
 		}
 		path, err := hooks.HookFile(agent)
 		if err != nil {
-			r.line("!", "hooks "+agent+": "+err.Error())
+			r.add("Hooks", "!", agent, "hooks "+agent+": "+err.Error()).warn("Hooks unreadable", agent, "recallmem doctor --full")
 			continue
 		}
 		root, _, existed, err := hooks.ReadHookDoc(path)
 		if err != nil {
 			if hooks.IsReadError(err) {
-				r.line("!", fmt.Sprintf("hooks %s: %s: %s", agent, path, hooks.UnreadableStatus))
+				r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: %s: %s", agent, path, hooks.UnreadableStatus)).warn("Hooks unreadable", agent, "recallmem doctor --full")
 			} else {
-				r.line("!", fmt.Sprintf("hooks %s: %v", agent, err))
+				r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: %v", agent, err)).warn("Hooks unreadable", agent, "recallmem doctor --full")
 			}
 			continue
 		}
 		if !existed {
-			r.line("!", fmt.Sprintf("hooks %s: %s (cannot read %s)", agent, notInstalled(sandboxed), path))
+			r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: %s (cannot read %s)", agent, notInstalled(sandboxed), path)).warn(notInstalledIssue("Hooks", "not installed", sandboxed), agent, installFix(sandboxed))
 			continue
 		}
 		installed := hooks.InstalledEvents(root, agent)
@@ -268,9 +419,9 @@ func checkHooks(r *doctorReport, sandboxed bool) {
 			}
 		}
 		if len(missing) == 0 {
-			r.line("✓", fmt.Sprintf("hooks %s: %s registered in %s", agent, strings.Join(have, ", "), path))
+			r.add("Hooks", "✓", agent, fmt.Sprintf("hooks %s: %s registered in %s", agent, strings.Join(have, ", "), path))
 		} else {
-			r.line("!", fmt.Sprintf("hooks %s: not installed for %s in %s", agent, strings.Join(missing, ", "), path))
+			r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: not installed for %s in %s", agent, strings.Join(missing, ", "), path)).warn("Hooks incomplete", agent, "recallmem hooks install --agent NAME")
 		}
 	}
 }
@@ -284,7 +435,18 @@ func checkInstructions(r *doctorReport, sandboxed bool) {
 		if ok {
 			sym = "✓"
 		}
-		r.line(sym, "instructions "+agent+": "+text)
+		e := r.add("Instructions", sym, agent, "instructions "+agent+": "+text)
+		if !ok {
+			issue := notInstalledIssue("Instructions", "incomplete", sandboxed)
+			if !sandboxed && strings.Contains(text, "skill missing") && (!strings.Contains(text, "block ") || strings.Contains(text, "block installed")) {
+				issue = "Skill missing" // only the skill is absent
+			}
+			fix := "recallmem doctor --full"
+			if sandboxed {
+				fix = installFix(true)
+			}
+			e.warn(issue, agent, fix)
+		}
 	}
 }
 
@@ -293,30 +455,30 @@ func checkInstructions(r *doctorReport, sandboxed bool) {
 func checkExtension(r *doctorReport, agent string, sandboxed bool) {
 	t, err := hooks.ExtensionFor(agent)
 	if err != nil {
-		r.line("!", "hooks "+agent+": "+err.Error())
+		r.add("Hooks", "!", agent, "hooks "+agent+": "+err.Error()).warn("Hooks unreadable", agent, "recallmem doctor --full")
 		return
 	}
 	state, err := hooks.ExtensionFileState(t.File)
 	if err != nil {
-		r.line("!", fmt.Sprintf("hooks %s: %s: %s", agent, t.File, hooks.UnreadableStatus))
+		r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: %s: %s", agent, t.File, hooks.UnreadableStatus)).warn("Hooks unreadable", agent, "recallmem doctor --full")
 		return
 	}
 	if state != hooks.ExtSame {
-		r.line("!", fmt.Sprintf("hooks %s: extension %s at %s", agent, notInstalled(sandboxed), t.File))
+		r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: extension %s at %s", agent, notInstalled(sandboxed), t.File)).warn(notInstalledIssue("Hooks", "not installed", sandboxed), agent, installFix(sandboxed))
 		return
 	}
 	if agent == agents.AgentOMP {
 		data, err := os.ReadFile(t.Config)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			r.line("!", fmt.Sprintf("hooks %s: %s: %s", agent, t.Config, hooks.UnreadableStatus))
+			r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: %s: %s", agent, t.Config, hooks.UnreadableStatus)).warn("Hooks unreadable", agent, "recallmem doctor --full")
 			return
 		}
 		if _, changed, perr := hooks.EditOmpConfig(string(data), t.Entry, true); err != nil || perr != nil || changed {
-			r.line("!", fmt.Sprintf("hooks %s: extension file present but not listed in %s", agent, t.Config))
+			r.add("Hooks", "!", agent, fmt.Sprintf("hooks %s: extension file present but not listed in %s", agent, t.Config)).warn("Hooks incomplete", agent, "recallmem hooks install --agent NAME")
 			return
 		}
 	}
-	r.line("✓", fmt.Sprintf("hooks %s: RecallMem extension installed at %s", agent, t.File))
+	r.add("Hooks", "✓", agent, fmt.Sprintf("hooks %s: RecallMem extension installed at %s", agent, t.File))
 }
 
 // checkSweep shows when the Antigravity sweep last ran for this folder. It is only
@@ -335,16 +497,16 @@ func checkSweep(r *doctorReport, cwd string) {
 	}
 	marks, err := summarize.LoadWatermarks(filepath.Join(filepath.Dir(sp), "sweep.json"))
 	if err != nil {
-		r.line("!", "sweep antigravity: "+err.Error())
+		r.add("Activity", "!", "sweep", "sweep antigravity: "+err.Error())
 		return
 	}
 	s, ok := marks[cwd]
 	if !ok {
-		r.line("!", "sweep antigravity: has not run for "+cwd)
+		r.add("Activity", "!", "sweep", "sweep antigravity: has not run for "+cwd).info = true
 		return
 	}
 	cut, _ := time.Parse(time.RFC3339Nano, s)
-	r.line("✓", fmt.Sprintf("sweep antigravity: last run for %s, cut-off %s", cwd, cut.Local().Format("2006-01-02 15:04:05")))
+	r.add("Activity", "✓", "sweep", fmt.Sprintf("sweep antigravity: last run for %s, cut-off %s", cwd, cut.Local().Format("2006-01-02 15:04:05"))).info = true
 }
 
 // checkCatchUp shows when the catch-up pass last ran and how many sessions it took so far.
@@ -355,32 +517,32 @@ func checkCatchUp(r *doctorReport) {
 	}
 	c, err := summarize.LoadCatchUp(summarize.CatchUpPath(sp))
 	if err != nil {
-		r.line("!", "catch-up: "+err.Error())
+		r.add("Activity", "!", "catch-up", "catch-up: "+err.Error())
 		return
 	}
 	last, err := time.Parse(time.RFC3339Nano, c.Last)
 	if err != nil {
-		r.line("✓", "catch-up: has not run yet")
+		r.add("Activity", "✓", "catch-up", "catch-up: has not run yet").info = true
 		return
 	}
-	r.line("✓", fmt.Sprintf("catch-up: last run %s, %d sessions caught so far", last.Local().Format("2006-01-02 15:04:05"), c.Caught))
+	r.add("Activity", "✓", "catch-up", fmt.Sprintf("catch-up: last run %s, %d sessions caught so far", last.Local().Format("2006-01-02 15:04:05"), c.Caught)).info = true
 }
 
 // checkRuns shows the last summarize runs, how many sessions are done, and the last-inject files.
 func checkRuns(r *doctorReport) {
 	logPath, err := config.UserDir("XDG_STATE_HOME", filepath.Join(".local", "state"), "recallmem", "summarize.log")
 	if err != nil {
-		r.line("!", "runs: "+err.Error())
+		r.add("Activity", "!", "runs", "runs: "+err.Error())
 		return
 	}
 	if data, err := os.ReadFile(logPath); err != nil {
-		r.line("!", "runs: no runs yet (no "+logPath+")")
+		r.add("Activity", "!", "runs", "runs: no runs yet (no "+logPath+")").info = true
 	} else {
 		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 		if len(lines) > 3 {
 			lines = lines[len(lines)-3:]
 		}
-		r.line("✓", "runs: last lines of "+logPath)
+		r.add("Activity", "✓", "runs", "runs: last lines of "+logPath).info = true
 		for _, l := range lines {
 			r.raw(l)
 		}
@@ -388,20 +550,21 @@ func checkRuns(r *doctorReport) {
 
 	if sp, err := state.StatePath(); err == nil {
 		if waiting, err := summarize.WaitingSessions(sp); err != nil {
-			r.line("!", "retry: "+err.Error())
+			r.add("Sessions", "!", "retry", "retry: "+err.Error())
 		} else if len(waiting) > 0 {
-			r.line("!", fmt.Sprintf("retry: %d sessions waiting for retry (recallmem retry --dry-run lists them)", len(waiting)))
+			r.add("Sessions", "!", "retry", fmt.Sprintf("retry: %d sessions waiting for retry (recallmem retry --dry-run lists them)", len(waiting))).
+				warn(fmt.Sprintf("%d %s waiting", len(waiting), map[bool]string{true: "session", false: "sessions"}[len(waiting) == 1]), "", "recallmem retry --dry-run")
 		} else {
-			r.line("✓", "retry: 0 sessions waiting for retry")
+			r.add("Sessions", "✓", "retry queue", "retry: 0 sessions waiting for retry")
 		}
 	}
 
 	if sp, err := state.StatePath(); err != nil {
-		r.line("!", "done: "+err.Error())
+		r.add("Activity", "!", "runs", "done: "+err.Error())
 	} else if st, err := state.LoadState(sp); err != nil {
-		r.line("!", fmt.Sprintf("done: cannot read %s: %v", sp, err))
+		r.add("Activity", "!", "runs", fmt.Sprintf("done: cannot read %s: %v", sp, err))
 	} else {
-		r.line("✓", fmt.Sprintf("done: %d sessions in %s", len(st), sp))
+		r.add("Activity", "✓", "done", fmt.Sprintf("done: %d sessions in %s", len(st), sp)).info = true
 	}
 
 	var files []string // the global file per agent; per-project files are not listed
@@ -411,10 +574,10 @@ func checkRuns(r *doctorReport) {
 		}
 	}
 	if len(files) == 0 {
-		r.line("!", "last inject: none yet")
+		r.add("Activity", "!", "runs", "last inject: none yet").info = true
 		return
 	}
-	r.line("✓", "last inject files:")
+	r.add("Activity", "✓", "last inject", "last inject files:").info = true
 	for _, f := range files {
 		if fi, err := os.Stat(f); err == nil {
 			r.raw(fmt.Sprintf("%s  %s", f, fi.ModTime().Format("2006-01-02 15:04:05")))
@@ -431,16 +594,16 @@ func checkFirstRun(r *doctorReport) {
 	}
 	m, err := state.LoadProjects(path)
 	if err != nil {
-		r.line("!", "projects: "+err.Error())
+		r.add("Projects", "!", "projects", "projects: "+err.Error())
 		return
 	}
 	for _, name := range slices.Sorted(maps.Keys(m)) {
 		rec := m[name]
 		switch {
 		case rec.Decision == state.DecisionDenied:
-			r.line("✓", fmt.Sprintf("projects: %s is denied; RecallMem does not ask again", name))
+			r.add("Projects", "✓", name, fmt.Sprintf("projects: %s is denied; RecallMem does not ask again", name)).info = true
 		case rec.Decision == "" && rec.Asked != "":
-			r.line("!", fmt.Sprintf("projects: %s was asked on %s and is undecided (recallmem allow %s, or recallmem deny %s)", name, rec.Asked, name, name))
+			r.add("Projects", "!", name, fmt.Sprintf("projects: %s was asked on %s and is undecided (recallmem allow %s, or recallmem deny %s)", name, rec.Asked, name, name)).warn("Projects undecided", name, "recallmem allow NAME  or  recallmem deny NAME")
 		}
 	}
 }
