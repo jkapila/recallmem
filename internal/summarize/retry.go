@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"time"
 
@@ -165,7 +164,7 @@ func CmdRetry(args []string, stdout, stderr io.Writer) int {
 			}
 			continue
 		}
-		if st.LastError == "" && !cfg.IsLocal() && !slices.Contains(cfg.RemoteProjects, p) {
+		if st.LastError == "" && !cfg.IsLocal() && !state.RemoteAllowed(cfg, p, st.CWD) {
 			stillWaiting = append(stillWaiting, st) // not allowed yet: stays waiting, never sent
 			continue
 		}

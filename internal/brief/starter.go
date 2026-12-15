@@ -225,7 +225,7 @@ func LaunchStarter(project, cwd string, rec state.ProjectRecord, logw io.Writer)
 // It runs the same privacy policy as the brief: a remote endpoint needs the project in
 // privacy.remote_projects, and writeBrief redacts the text (failing closed on an unterminated PEM key).
 func RunStarter(ctx context.Context, cfg config.Config, eng store.Store, project, cwd string, logw io.Writer) error {
-	if !cfg.IsLocal() && !slices.Contains(cfg.RemoteProjects, project) {
+	if !cfg.IsLocal() && !state.RemoteAllowed(cfg, project, cwd) {
 		fmt.Fprintf(logw, "recallmem: starter brief for %s skipped: remote base_url and project is not in privacy.remote_projects\n", project)
 		return nil
 	}

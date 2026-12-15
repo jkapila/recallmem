@@ -92,3 +92,20 @@ func UpdateProject(project string, change func(*ProjectRecord)) error {
 	}
 	return config.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
+
+// RemoteAllowed is config.Allowed, except that an explicit deny blocks an allowance
+// inherited from a parent folder. A project listed in remote_projects stays allowed.
+func RemoteAllowed(cfg config.Config, project, cwd string) bool {
+	if !config.Allowed(cfg, project, cwd) {
+		return false
+	}
+	if config.Allowed(cfg, project, "") {
+		return true
+	}
+	path, err := ProjectsPath()
+	if err != nil {
+		return false
+	}
+	m, err := LoadProjects(path)
+	return err == nil && m[project].Decision != DecisionDenied
+}

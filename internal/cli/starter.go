@@ -8,12 +8,12 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/jkapila/recallmem/internal/brief"
 	"github.com/jkapila/recallmem/internal/config"
+	"github.com/jkapila/recallmem/internal/state"
 	"github.com/jkapila/recallmem/internal/store"
 )
 
@@ -65,7 +65,7 @@ func cmdStarter(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "recallmem starter:", err)
 		return 1
 	}
-	if !cfg.IsLocal() && !slices.Contains(cfg.RemoteProjects, project) {
+	if !cfg.IsLocal() && !state.RemoteAllowed(cfg, project, *cwd) {
 		allowCmd := "recallmem allow " + project
 		host := cfg.BaseURL
 		if u, err := url.Parse(cfg.BaseURL); err == nil && u.Host != "" {

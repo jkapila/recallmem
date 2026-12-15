@@ -82,7 +82,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	} else {
 		checkRouter(r, cfg, stderr)
 	}
-	checkPrivacy(r, cfg, project, perr == nil)
+	checkPrivacy(r, cfg, project, *cwd, perr == nil)
 	checkHooks(r, sandboxed)
 	checkInstructions(r, sandboxed)
 	checkSweep(r, *cwd)
@@ -211,13 +211,13 @@ func checkRouter(r *doctorReport, cfg config.Config, logw io.Writer) {
 }
 
 // checkPrivacy says whether transcripts can leave the machine, and for which projects.
-func checkPrivacy(r *doctorReport, cfg config.Config, project string, projectKnown bool) {
+func checkPrivacy(r *doctorReport, cfg config.Config, project, cwd string, projectKnown bool) {
 	switch {
 	case cfg.IsLocal():
 		r.line("✓", "privacy: local endpoint, transcripts stay on this machine")
 	case !projectKnown:
 		r.line("!", "privacy: remote endpoint, but the project is unknown, so privacy.remote_projects cannot be checked")
-	case slices.Contains(cfg.RemoteProjects, project):
+	case state.RemoteAllowed(cfg, project, cwd):
 		r.line("✓", fmt.Sprintf("privacy: remote endpoint, project %s is in privacy.remote_projects", project))
 	default:
 		r.line("✗", fmt.Sprintf("privacy: remote endpoint, project %s is not in privacy.remote_projects; summaries for this project will be skipped", project))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -200,4 +201,29 @@ func AllowInConfig(project string) (bool, error) {
 		}
 	}
 	return true, WriteFileAtomic(path, []byte(out), perm)
+}
+
+// Allowed says whether project may send transcripts to a remote endpoint: it is listed in
+// RemoteProjects, or cwd sits in a plain folder whose name is listed. The walk up from cwd
+// never leaves a git repo, so a repo below an allowed folder must be listed itself.
+func Allowed(cfg Config, project, cwd string) bool {
+	if slices.Contains(cfg.RemoteProjects, project) {
+		return true
+	}
+	if cwd == "" || hasGit(cwd) {
+		return false
+	}
+	for dir := filepath.Dir(cwd); ; dir = filepath.Dir(dir) {
+		if slices.Contains(cfg.RemoteProjects, strings.ToLower(filepath.Base(dir))) {
+			return true
+		}
+		if hasGit(dir) || filepath.Dir(dir) == dir {
+			return false
+		}
+	}
+}
+
+func hasGit(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	return err == nil
 }

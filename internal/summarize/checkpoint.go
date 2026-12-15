@@ -465,7 +465,7 @@ func RunCheckpointSummary(ctx context.Context, cfg config.Config, eng store.Stor
 	if err != nil {
 		return err
 	}
-	turns, err = prepareTurns(cfg, project, h.SessionID, turns, private, logw)
+	turns, err = prepareTurns(cfg, project, h.CWD, h.SessionID, turns, private, logw)
 	if err != nil {
 		return err
 	}

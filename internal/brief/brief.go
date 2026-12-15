@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -451,7 +450,7 @@ func CmdBrief(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	config.WarnConfig(cfg, stderr)
-	if !cfg.IsLocal() && !slices.Contains(cfg.RemoteProjects, project) {
+	if !cfg.IsLocal() && !state.RemoteAllowed(cfg, project, *cwd) {
 		fmt.Fprintf(stderr, "recallmem brief: remote base_url and project %s is not in privacy.remote_projects\n", project)
 		return 1
 	}

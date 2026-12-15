@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -149,7 +148,7 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 	if err != nil {
 		return err
 	}
-	turns, err = prepareTurns(cfg, project, h.SessionID, turns, private, logw)
+	turns, err = prepareTurns(cfg, project, h.CWD, h.SessionID, turns, private, logw)
 	if err != nil {
 		return err
 	}
@@ -172,9 +171,9 @@ func RunSummary(ctx context.Context, cfg config.Config, eng store.Store, statePa
 // prepareTurns applies the privacy policy to the turns before any LLM call: the
 // project allow-list for a remote endpoint, then redaction. It returns a errSkip
 // when the session must not be sent.
-func prepareTurns(cfg config.Config, project, sessionID string, turns []transcripts.Turn, private int, logw io.Writer) ([]transcripts.Turn, error) {
+func prepareTurns(cfg config.Config, project, cwd, sessionID string, turns []transcripts.Turn, private int, logw io.Writer) ([]transcripts.Turn, error) {
 	remote := !cfg.IsLocal()
-	if remote && !slices.Contains(cfg.RemoteProjects, project) {
+	if remote && !state.RemoteAllowed(cfg, project, cwd) {
 		err := skip(logw, sessionID, "remote base_url and project "+project+" is not in privacy.remote_projects").(errSkip)
 		err.waitProject = project
 		return nil, err

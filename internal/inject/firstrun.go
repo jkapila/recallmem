@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"slices"
 
 	"github.com/jkapila/recallmem/internal/brief"
 	"github.com/jkapila/recallmem/internal/config"
@@ -75,7 +74,7 @@ func firstRunText(project, cwd string, cfg config.Config, mode firstRunMode, log
 	switch {
 	case cfg.IsLocal():
 		text = FirstRunLocal(project)
-	case slices.Contains(cfg.RemoteProjects, project):
+	case state.RemoteAllowed(cfg, project, cwd):
 		text = FirstRunAllowed(project, host)
 	case cfg.AutoAllowNew && autoAllow(project, mode, logw):
 		text = FirstRunAuto(project, host)
